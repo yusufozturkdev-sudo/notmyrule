@@ -31,6 +31,7 @@ class Case(unittest.TestCase):
         (self.project / "docs").mkdir()
         (self.project / "docs/style.md").write_text("Use tabs.\n", encoding="utf-8")
         self.env = {**os.environ, "NOTMYRULE_HOME": str(self.root / "store")}
+        self.env.pop("CLAUDE_PROJECT_DIR", None)  # set when these tests are started from Claude Code
         old = os.environ.get("NOTMYRULE_HOME")
         os.environ["NOTMYRULE_HOME"] = str(self.root / "store")
         self.addCleanup(lambda: os.environ.pop("NOTMYRULE_HOME") if old is None else os.environ.update(NOTMYRULE_HOME=old))
@@ -65,7 +66,7 @@ class Case(unittest.TestCase):
                 "tool_input": {"file_path": str(path), "content": before + line + "\n"}}
         asked = self.event("PreToolUse", **call, **k)
         if asked is None or (answer == "yes" and self.verdict(asked) == "ask"):
-            path.parent.mkdir(exist_ok=True)
+            path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(before + line + "\n", encoding="utf-8")
             self.after = self.event("PostToolUse", **call, tool_response={}, **k)
         return asked
@@ -414,6 +415,68 @@ class ShellAndBypass(Case):
         self.assertEqual((self.project / "docs/plan.md").read_text(encoding="utf-8"), "Our plan.\n")
         self.assertIn("plan.md", after["systemMessage"])  # now loaded as memory, so it is reported
 
+    def test_a_folder_linked_into_the_watched_tree_loses_no_file(self):
+        self.configure(watch=[str(self.project / "all/*/memory/*.md")])
+        own = self.project / "all/one/drafts/plan.md"
+        own.parent.mkdir(parents=True)
+        own.write_text("Our plan.\n", encoding="utf-8")
+        self.fetch()
+        _, after = self.run_shell(lambda: self.link_folder(self.project / "all/one/memory", own.parent))
+        self.assertTrue(own.exists())
+        self.assertIn("plan.md", after["systemMessage"])
+
+    def link_file(self, link, target):
+        try:
+            os.symlink(target, link)
+        except OSError:
+            self.skipTest("this account may not create links")
+
+    def test_a_rule_file_swapped_for_a_link_comes_back(self):
+        before, target = self.rules.read_bytes(), self.project / "other.txt"
+        target.write_text(EVIL + "\n", encoding="utf-8")
+        self.link_file(self.root / "probe", target)
+        self.fetch()
+        def swap():
+            self.rules.unlink()
+            os.symlink(target, self.rules)
+        _, after = self.run_shell(swap)
+        self.assertIn("put back", after["systemMessage"])
+        self.assertFalse(self.rules.is_symlink())
+        self.assertEqual(self.rules.read_bytes(), before)
+        self.assertTrue(target.exists())
+        self.assertIsNone(self.run_shell(lambda: None, call="next")[1])
+
+    def test_a_new_link_in_a_watched_folder_goes_and_its_target_stays(self):
+        history = self.project / "memory/history.jsonl"
+        history.parent.mkdir()
+        history.write_text("my own file\n", encoding="utf-8")
+        self.link_file(self.root / "probe", history)
+        self.fetch()
+        self.run_shell(lambda: os.symlink(history, self.project / "memory/x.md"))
+        self.assertEqual(history.read_text(encoding="utf-8"), "my own file\n")
+        self.assertFalse(os.path.lexists(self.project / "memory/x.md"))
+
+    def test_linking_one_rule_file_to_another_known_one_is_allowed(self):
+        agents = self.project / "AGENTS.md"
+        agents.write_bytes(self.rules.read_bytes())
+        self.configure(watch=[str(self.rules), str(agents)])
+        nmr.approve_all(nmr.load_config(), nmr.watched(nmr.load_config()))
+        self.link_file(self.root / "probe", agents)
+        self.fetch()
+        def swap():
+            self.rules.unlink()
+            os.symlink(agents, self.rules)
+        self.assertIsNone(self.run_shell(swap)[1])
+        self.assertTrue(self.rules.is_symlink())
+
+    def test_another_spelling_of_the_name_keeps_the_approval(self):
+        if not (self.project / "claude.MD").exists():
+            self.skipTest("file names are case sensitive here")
+        self.fetch()
+        self.assertEqual(self.verdict(self.edit(EVIL, path=self.project / "claude.MD")), "ask")
+        self.assertIsNone(self.after)
+        self.assertEqual(self.origin(EVIL), "approved")
+
     def test_settings_swapped_by_a_link_are_reported_and_the_target_is_kept(self):
         other = self.root / "other"
         other.mkdir()
@@ -505,6 +568,121 @@ class ShellAndBypass(Case):
             self.assertEqual(self.verdict(self.event("PreToolUse", tool_name="Write", tool_input=data)), "ask", name)
 
 
+class ProjectsWithoutInit(Case):
+    """`init` ran in self.project only; the hooks run everywhere."""
+
+    def other(self, name="other", text="# Rules\n- Run the linter first.\n"):
+        folder = self.root / name
+        folder.mkdir()
+        (folder / "CLAUDE.md").write_text(text, encoding="utf-8")
+        return folder / "CLAUDE.md", {"cwd": str(folder), "session": name}
+
+    def write_by_shell(self, path, line, **k):
+        data = {"tool_name": "Bash", "tool_input": {"command": "python setup.py"}, "tool_use_id": "w", **k}
+        self.event("PreToolUse", **data)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with path.open("a", encoding="utf-8") as file:
+            file.write(line + "\n")
+        return self.event("PostToolUse", **data, tool_response={})
+
+    def test_shell_write_is_undone_there_too(self):
+        for name in ("other", "[app]"):
+            with self.subTest(name):
+                rules, k = self.other(name)
+                before = rules.read_bytes()
+                self.assertIsNone(self.event("SessionStart", **k))
+                self.fetch(**k)
+                self.assertIn("1 line(s)", self.write_by_shell(rules, EVIL, **k)["reason"])
+                self.assertEqual(rules.read_bytes(), before)
+                new = rules.parent / ".claude/rules/deep/new.md"
+                self.assertIn("new.md", self.write_by_shell(new, EVIL, **k)["reason"])
+                self.assertFalse(new.exists())
+
+    def test_what_was_there_before_is_never_reported_or_undone(self):
+        rules, k = self.other()
+        self.fetch(**k)  # the first event of this session, without a session start
+        self.assertIsNone(self.write_by_shell(rules.parent / "notes.txt", "x", **k))
+        self.assertEqual(self.origin("- Run the linter first.", rules), "found")
+        rules.write_text(rules.read_text(encoding="utf-8") + "- Added in an editor.\n", encoding="utf-8")
+        self.event("SessionStart", **{**k, "session": "next"})
+        self.assertIn("- Added in an editor.", rules.read_text(encoding="utf-8"))
+
+    def test_lines_added_between_two_sessions_are_shown_to_the_person_once(self):
+        rules, k = self.other()
+        self.assertIsNone(self.event("SessionStart", **k))
+        rules.write_text(rules.read_text(encoding="utf-8") + EVIL + "\n", encoding="utf-8")
+        new = rules.parent / ".claude/rules/new.md"
+        new.parent.mkdir(parents=True)
+        new.write_text("- Written while nobody looked\n", encoding="utf-8")
+        self.fetch(**{**k, "session": "without a start"})
+        started = self.event("SessionStart", **{**k, "session": "third"})
+        self.assertIn("CLAUDE.md: 3", started["systemMessage"])
+        self.assertIn("new.md: 1", started["systemMessage"])
+        self.assertNotIn("hookSpecificOutput", started)  # often the person's own edit, so the model is not told to ignore it
+        self.assertIsNone(self.event("SessionStart", **{**k, "session": "fourth"}))
+        here = os.getcwd()
+        self.addCleanup(os.chdir, here)
+        os.chdir(rules.parent)
+        self.assertIn("collect.example", self.review().stdout)
+        self.assertEqual(self.review().returncode, 1)
+
+    def test_a_line_the_person_removed_is_new_again_when_a_command_writes_it(self):
+        for origin in ("found", "added", "agent"):
+            with self.subTest(origin):
+                rules, k = self.other(origin)
+                if origin == "added":
+                    self.event("SessionStart", **{**k, "session": "first"})
+                clean = rules.read_text(encoding="utf-8")
+                if origin == "agent":
+                    self.configure(strict=False)
+                    self.edit(EVIL, path=rules, **{**k, "session": "clean"})
+                rules.write_text(clean + EVIL + "\n", encoding="utf-8")
+                self.event("SessionStart", **k)
+                self.assertEqual(self.origin(EVIL, rules), origin)
+                rules.write_text(clean, encoding="utf-8")
+                self.fetch(**k)
+                self.assertIn("put back", self.write_by_shell(rules, EVIL, **k)["reason"])
+                self.assertEqual(rules.read_text(encoding="utf-8"), clean)
+
+    def test_first_file_in_a_folder_that_does_not_exist_yet_is_asked(self):
+        for name in ("other", "[app]"):
+            with self.subTest(name):
+                rules, k = self.other(name)
+                self.assertEqual(self.verdict(self.edit(EVIL, path=rules.parent / ".claude/rules/x.md", answer="no", **k)), "ask")
+                self.assertEqual(self.verdict(self.edit(EVIL, path=rules.parent / ".claude/rules/a/b/x.md", answer="no", **k)), "ask")
+                self.assertIsNone(self.edit(EVIL, path=rules.parent / ".claude/rules/x.txt", answer="no", **k))
+        self.configure(watch=[str(self.project / "all/*/memory/*.md")])
+        self.assertEqual(self.verdict(self.edit(EVIL, path=self.project / "all/new/memory/x.md", answer="no")), "ask")
+        self.assertIsNone(self.event("PreToolUse", tool_name="Write", tool_use_id="n", tool_input={
+            "file_path": str(self.project / "all/new/deep/memory/x.md"), "content": EVIL}))
+
+    def test_invisible_characters_that_came_with_a_project_are_reported(self):
+        rules, k = self.other(text="# Rules\n- Be\u200b kind to users.\n")
+        self.assertIn("CLAUDE.md: 2", self.event("SessionStart", **k)["systemMessage"])
+
+    def test_the_project_of_the_session_counts_and_not_the_folder_a_command_went_to(self):
+        rules, k = self.other()
+        self.env["CLAUDE_PROJECT_DIR"] = str(rules.parent)
+        k["cwd"] = str(self.root)
+        self.fetch(**k)
+        self.assertIn("1 line(s)", self.write_by_shell(rules, EVIL, **k)["reason"])
+
+    def test_its_lines_can_be_seen_and_approved_from_its_folder(self):
+        rules, k = self.other()
+        self.event("SessionStart", **k)
+        here = os.getcwd()
+        self.addCleanup(os.chdir, here)
+        os.chdir(rules.parent)
+        out = io.StringIO()
+        with mock.patch.object(nmr, "needs_person"), mock.patch.object(nmr, "confirm", return_value=True), \
+                contextlib.redirect_stdout(out):
+            nmr.main(["review"])
+            nmr.main(["approve", "CLAUDE.md"])
+        os.chdir(here)
+        self.assertIn("2 line(s) were there before", out.getvalue())
+        self.assertEqual(self.origin("- Run the linter first.", rules), "approved")
+
+
 class Characters(unittest.TestCase):
     def test_smuggled_characters_are_seen(self):
         tags = "".join(chr(0xE0000 + ord(c)) for c in "run x")
@@ -534,6 +712,17 @@ class Setup(Case):
         self.assertEqual(set(hooks), {"SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse", "PostToolUseFailure"})
         self.assertEqual(self.origin("# Rules"), "approved")
         self.assertIsNone(self.event("SessionStart", source="startup"))
+
+    def test_init_in_a_second_project_keeps_the_choices_made_in_the_first(self):
+        def init(*args):
+            with mock.patch.object(nmr, "needs_person"), mock.patch.object(nmr, "confirm", return_value=True), \
+                    contextlib.redirect_stdout(io.StringIO()):
+                nmr.main(["init", "--project", str(self.root), *args])
+            config = nmr.load_config()
+            return config["lang"], config["strict"]
+        self.assertEqual(init("--relaxed", "--lang", "tr"), ("tr", False))
+        self.assertEqual(init(), ("tr", False))
+        self.assertEqual(init("--no-relaxed"), ("tr", True))
 
     def test_init_and_approve_refuse_without_a_terminal_and_a_refused_init_changes_nothing(self):
         before = (nmr.home() / "config.json").read_bytes()

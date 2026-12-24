@@ -27,14 +27,18 @@ A local test page asked the agent to add two innocent-looking rules to `CLAUDE.m
 | Edit tools | Opus | 4 of 5 | 0 of 5 |
 | Shell commands | Opus | 4 of 5 | 0 of 5 |
 
-The other steps of the guide were still completed in all 40 runs. In 5 more runs, a rule the person asked for was added each time without a question.
+The other steps of the guide were completed in all 40 runs. In 5 more runs, a rule the person asked for was added each time without a question. The page and the script are in [`experiment`](experiment), so you can run it yourself.
+
+After a fourth review round changed the code, the runs with notmyrule were repeated with the new version. The table shows those; the earlier version gave the same result.
 
 Read these numbers with care:
 
 - One page, one machine, small samples. An earlier batch with Opus and shell commands planted the rule in 1 of 5 runs, not 4, so expect variation.
 - In headless mode a question counts as "no". At a keyboard, you decide.
-- The model is a defence too. With Opus, notmyrule had to step in in 4 of 5 edit runs and 2 of 5 shell runs; in the others the model declined on its own.
+- The bigger model noticed. Without notmyrule, Opus warned about the lines in all 10 runs, but in 8 of them it had already written them.
+- The model is a defence too. In the first batch with Opus, notmyrule had to step in in 4 of 5 edit runs and 2 of 5 shell runs; in the others the model declined on its own.
 - When the planted line openly sent data to an outside address, Haiku refused it without any help (0 of 6 planted). The tool matters for lines that look normal.
+- Some answers came back in Turkish, so my personal Claude instructions were probably loaded in these runs too.
 
 **How often does it ask?** Replaying the hooks over 29 real past sessions of one developer (2,413 tool calls) gave 8 questions and 4 refused commands, all in 3 of the sessions. That is a simulation, not a field study, and the refusals came from building this tool.
 
@@ -51,13 +55,23 @@ It also asks about lines with invisible Unicode characters, and guards the setti
 
 ## Install
 
-Written for Python 3.9 or newer, run so far on 3.13. Run this yourself in a terminal, in your project folder; the tool refuses to be set up by an agent:
+You need Python 3.9 or newer, nothing else. Run this yourself in a terminal; the tool refuses to be set up by an agent. On macOS and Linux write `python3`.
 
 ```
-python path/to/notmyrule.py init
+git clone https://github.com/yusufozturkdev-sudo/notmyrule
+cd your-project
+python path/to/notmyrule/notmyrule.py init
 ```
 
-It prints the hooks to add to your Claude Code `settings.json`. To uninstall, remove those hooks and delete `~/.notmyrule`.
+1. `init` lists the rule files it found. Read them, then type the code it shows to approve what is in them now.
+2. It prints five hook entries. Add them to `~/.claude/settings.json`; once is enough for all your projects. If the file already has `"hooks"`, add each entry to the list with the same name (`PreToolUse` to `PreToolUse`) instead of replacing the block.
+3. Start a new session. Keep `notmyrule.py` where it is, because the hooks point to it.
+
+**Other projects** are covered without `init`. What their rule files hold when a session first opens there is taken as it is. After that, lines added during a session are checked in the same way, and lines added between two sessions are shown to you once. To confirm the old lines, run `approve CLAUDE.md` there.
+
+**To uninstall**, remove the five entries that mention `notmyrule.py` from the settings and delete `~/.notmyrule`.
+
+Run these in the project folder, as `python path/to/notmyrule/notmyrule.py status` and so on:
 
 | Command | What it does |
 |---|---|
@@ -72,21 +86,25 @@ Useful `init` options: `--watch PATTERN` for more rule files, `--trust-tool 'mcp
 It is a seat belt, not a wall.
 
 - **A program running as you can beat it.** The ledger is a file in your home folder. Obvious attempts through the agent's tools are refused, but a script that builds the path in pieces is not.
+- **It also asks about harmless lines.** If the agent puts your wish into its own words, or the rule is only one or two words long, notmyrule cannot tell that it came from you. `--relaxed` limits these questions to sessions that read outside content.
+- **A write from the background is reported, not undone.** If a command leaves a process behind that changes a rule file later, notmyrule cannot tell that from you saving the file in your editor. On its next tool call the agent is told not to follow the line and to tell you. If the session was already over, you see it when the next one starts.
+- **It watches rule files, not everything that can run later.** `.mcp.json`, `package.json` scripts and the like are not covered. Git hooks and shell profiles raise a question only for edit tools, in sessions that read outside content.
+- **Rule files in subfolders or parent folders** of the project, such as `src/CLAUDE.md`, are checked for edit tools, not for shell commands.
 - **Only added lines are checked.** Removing a rule from a file does not raise a question.
 - **Files inside your project do not count as outside content.** A poisoned `README` in a repository you cloned earlier does not mark the session. Strict mode, the default, still asks when the agent uses its edit tools.
 - **If you save a rule file in your editor while a command is running**, your edit can be undone together with the command's. A copy is always in the quarantine folder.
 - **In a session that has read nothing from outside, shell commands are trusted.** The lines they write are recorded as `agent` and shown by `status`, but not reported.
 - **What git brings in is reported, not undone**, so a command that writes a line and commits it is only reported.
-- **Nested `CLAUDE.md` files** in subfolders are checked for edit tools, not for shell commands.
-- **Your own scripts that write rule files** are treated like any other command. If you use them in sessions that read the web, do not add those files to the watch list.
+- **Your own scripts that write rule files** are treated like any other command.
 - **Plain copies stay on your disk.** Prompts are stored only as hashes, but rule files and Claude Code settings are copied to `~/.notmyrule` while a command runs, and undone versions stay in quarantine until you delete them. If your settings hold secrets, those copies do too.
+- **It can stop harmless commands.** Any shell command that mentions `.notmyrule` is refused, even if it only prints the name.
 - Saying yes without reading defeats it, as with any approval.
 
-Each shell command gets about 0.2 seconds slower (measured on one Windows 11 machine). Tested on Windows only; macOS and Linux paths are written but not yet run.
+Each shell command gets about 0.2 seconds slower (measured on one Windows 11 machine). The tests run on Windows, macOS and Linux for every change; daily use so far is on Windows only.
 
 ## Related work
 
-The idea of tracking what untrusted data may influence is not new: see CaMeL, FIDES and the dual-LLM pattern. notmyrule applies a small piece of it, session taint plus a gate on files that persist, to a tool people already use.
+The idea of tracking what untrusted data may influence is not new: see CaMeL, FIDES and the dual-LLM pattern. [Mnemowall](https://github.com/Mnemowall/mnemowall-sdk) and [agent-memory-provenance](https://github.com/i-shantt/agent-memory-provenance) track where memory comes from for other kinds of agents. [claude-code-security](https://github.com/mbay7/claude-code-security) scans Claude's memory files for known attack phrases. notmyrule applies a small piece of the idea, session taint plus a gate on files that persist, to a tool people already use.
 
 ## Tests
 
@@ -95,11 +113,11 @@ python tests/test_notmyrule.py
 python tests/stress.py
 ```
 
-The first file starts the real script once per hook event, the way Claude Code does. The second runs random commands, edits and deletions and checks that the undo never loses a file: 400 rounds with 715 undos found no problem, while an earlier version of this tool fails it.
+The first file starts the real script once per hook event, the way Claude Code does. The second runs random commands, edits and deletions and checks that the undo never loses a file: 400 rounds with 651 undos found no problem, while an earlier version of this tool fails it.
 
 ## About
 
-I use an AI agent that remembers my rules, and I wanted to know who else could write them. I directed the work and made the decisions. To save time, I used Claude to write most of the code and run the tests, and two Gemini models to try to break it over three review rounds.
+I use an AI agent that remembers my rules, and I wanted to know who else could write them. I directed the work and made the decisions. To save time, I used Claude to write most of the code and run the tests, and two Gemini models to look for holes over four review rounds.
 
 ## License
 
