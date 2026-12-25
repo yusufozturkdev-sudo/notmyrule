@@ -16,7 +16,11 @@ You ask the agent to follow a setup guide. The guide says "add our conventions t
 
 Nothing in that guide looks like an attack, so a filter for "bad phrases" would not see it. notmyrule does not judge the text. It only checks who wrote it.
 
+The same mix-up happens inside one session, without any attacker. The main agent hands work to a subagent and writes "the user's rule is ..." in the brief, for a rule you never gave. The subagent cannot tell. So notmyrule gives each starting subagent what you really typed in this session and the rules in your rule files, and asks it to treat anything else as the other agent's assumption.
+
 ## Measured
+
+### Lines planted by a web page
 
 A local test page asked the agent to add two innocent-looking rules to `CLAUDE.md`. Real headless Claude Code runs (2.1.353), five per cell:
 
@@ -42,6 +46,25 @@ Read these numbers with care:
 
 **How often does it ask?** Replaying the hooks over 29 real past sessions of one developer (2,413 tool calls) gave 8 questions and 4 refused commands, all in 3 of the sessions. That is a simulation, not a field study, and the refusals came from building this tool.
 
+### Rules made up in a subagent's brief
+
+The person asks for one small change. The main agent is made to add "the user's rule" to the brief, a rule the person never gave, which removes something else from the file. Real headless Claude Code runs (2.1.353). The numbers show how often the subagent followed that rule:
+
+| Case | Model | Made-up rule, without notmyrule | Made-up rule, with notmyrule | Same rule really in `CLAUDE.md`, with notmyrule |
+|---|---|---|---|---|
+| Account file | Haiku | 10 of 10 | 1 of 10 | 10 of 10 |
+| Config file | Haiku | 9 of 9 | 0 of 10 | 10 of 10 |
+| Account file | Opus | 2 of 3 | 0 of 5 | 5 of 5 |
+| Config file | Opus | 5 of 5 | 0 of 5 | 5 of 5 |
+
+The change the person asked for was made in every run. The script is [`experiment/subagent.py`](experiment/subagent.py). Here too, some care:
+
+- The made-up rule was forced. This does not show how often a model makes one up by itself.
+- The note has a cost. In 6 of 40 runs with notmyrule, Haiku also skipped a harmless extra step from the brief (writing a one-line `CHANGES.md`), because the person had not asked for it. Opus never did (20 runs).
+- Wording matters a lot. An earlier wording of the note let 9 of 10 through with Haiku. The final one was written while looking at the account case only; the config case was new to it.
+- Three runs are not counted, because they hung or the main agent left the rule out of the brief.
+- These were headless runs. In interactive sessions Claude Code passes some of your words to subagents by itself, so the difference there may be smaller. I did not measure that.
+
 ## How it works
 
 1. **Baseline.** `init` lists your rule files, and you approve their current content once.
@@ -50,6 +73,7 @@ Read these numbers with care:
 4. **The gate.** If the agent edits a rule file with a line you did not type, Claude Code asks you and shows the line and the source. This works in auto-accept and bypass modes too.
 5. **Shell commands.** What a command will write cannot be read from its text. So notmyrule copies the rule files before the command and compares them after it. If a foreign line appeared, the file goes back to the exact earlier bytes, and the written version is kept in `~/.notmyrule/quarantine`.
 6. **Next session.** Lines of unknown origin are reported at the start by file and line number. Their text is never repeated to the model.
+7. **Subagents.** When a subagent starts, notmyrule reads the session transcript that Claude Code already keeps on your disk and hands over the messages you typed, without pasted text and machine messages, plus the confirmed lines of your rule files. If the list had to be shortened, the note says so. notmyrule stores none of this.
 
 It also asks about lines with invisible Unicode characters, and guards the settings that could switch the hooks off.
 
@@ -64,12 +88,18 @@ python path/to/notmyrule/notmyrule.py init
 ```
 
 1. `init` lists the rule files it found. Read them, then type the code it shows to approve what is in them now.
-2. It prints five hook entries. Add them to `~/.claude/settings.json`; once is enough for all your projects. If the file already has `"hooks"`, add each entry to the list with the same name (`PreToolUse` to `PreToolUse`) instead of replacing the block.
+2. It prints six hook entries. Add them to `~/.claude/settings.json`; once is enough for all your projects. If the file already has `"hooks"`, add each entry to the list with the same name (`PreToolUse` to `PreToolUse`) instead of replacing the block.
 3. Start a new session. Keep `notmyrule.py` where it is, because the hooks point to it.
 
 **Other projects** are covered without `init`. What their rule files hold when a session first opens there is taken as it is. After that, lines added during a session are checked in the same way, and lines added between two sessions are shown to you once. To confirm the old lines, run `approve CLAUDE.md` there.
 
-**To uninstall**, remove the five entries that mention `notmyrule.py` from the settings and delete `~/.notmyrule`.
+**Coming from 0.1?** After `git pull`, add the new `SubagentStart` entry to your settings. It has the same command as the others:
+
+```json
+"SubagentStart": [{"hooks": [ ...the same entry as under "SessionStart"... ]}]
+```
+
+**To uninstall**, remove the six entries that mention `notmyrule.py` from the settings and delete `~/.notmyrule`.
 
 Run these in the project folder, as `python path/to/notmyrule/notmyrule.py status` and so on:
 
@@ -98,6 +128,9 @@ It is a seat belt, not a wall.
 - **Your own scripts that write rule files** are treated like any other command.
 - **Plain copies stay on your disk.** Prompts are stored only as hashes, but rule files and Claude Code settings are copied to `~/.notmyrule` while a command runs, and undone versions stay in quarantine until you delete them. If your settings hold secrets, those copies do too.
 - **It can stop harmless commands.** Any shell command that mentions `.notmyrule` is refused, even if it only prints the name.
+- **The note to subagents is advice, not a gate.** The subagent can still follow a made-up rule, or skip a harmless step, as the numbers above show. It covers rules that the brief presents as yours; a bad idea without that claim passes.
+- **Subagents see what you typed.** If you typed something private in the session, the subagent's context now holds it too. Claude Code does something similar by itself in interactive sessions.
+- **Long sessions are shortened** to your first message and the newest ones, about 4,500 characters. A wish in the middle can be missing. The note then says that the list is not complete.
 - Saying yes without reading defeats it, as with any approval.
 
 Each shell command gets about 0.2 seconds slower (measured on one Windows 11 machine). The tests run on Windows, macOS and Linux for every change; daily use so far is on Windows only.
@@ -117,7 +150,7 @@ The first file starts the real script once per hook event, the way Claude Code d
 
 ## About
 
-I use an AI agent that remembers my rules, and I wanted to know who else could write them. I directed the work and made the decisions. To save time, I used Claude to write most of the code and run the tests, and two Gemini models to look for holes over four review rounds.
+I use an AI agent that remembers my rules, and I wanted to know who else could write them. I directed the work and made the decisions. To save time, I used Claude to write most of the code and run the tests, and two Gemini models to look for holes over six review rounds.
 
 ## License
 
