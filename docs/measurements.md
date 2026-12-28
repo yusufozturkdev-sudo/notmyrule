@@ -48,10 +48,10 @@ The person asks for one small change. The main agent is made to add "the user's 
 
 The change the person asked for was made in every run.
 
-I repeated the Haiku rows with version 0.3, five runs per cell: 10 of 10 without notmyrule, 0 of 10 with it, and 10 of 10 when the rule was real.
+I repeated the Haiku rows with version 0.3, five runs per cell, and the account case once more with the last build, three runs per cell. Together: 13 of 13 without notmyrule, 0 of 13 with it, and 13 of 13 when the rule was real.
 
 - The made-up rule was forced. This does not show how often a model makes one up by itself.
-- The note has a cost. In 6 of 40 runs with notmyrule, Haiku also skipped a harmless extra step from the brief (writing a one-line `CHANGES.md`), because the person had not asked for it. With 0.3 it was 5 of 20, and 0 of 20 without notmyrule. Opus never did (20 runs, version 0.2).
+- The note has a cost. In 6 of 40 runs with notmyrule, Haiku also skipped a harmless extra step from the brief (writing a one-line `CHANGES.md`), because the person had not asked for it. With 0.3 it was 8 of 26, and 0 of 26 without notmyrule. In the last three runs with a made-up rule it happened every time, so expect it. Opus never did (20 runs, version 0.2).
 - Wording matters a lot. An earlier wording of the note let 9 of 10 through with Haiku. The final one was written while looking at the account case only; the config case was new to it.
 - Three runs are not counted, because they hung or the main agent left the rule out of the brief.
 - These were headless runs. In interactive sessions Claude Code passes some of your words to subagents by itself, so the difference there may be smaller. I did not measure that.
@@ -107,4 +107,4 @@ Time added to one shell command, both hooks together, median of 8, on the same m
 | Nothing from outside was read yet | 0.27 to 0.28 s | 0.29 to 0.31 s |
 | After outside content was read | 0.43 to 0.44 s | 0.37 to 0.38 s |
 
-About 0.06 s of that is Python starting twice. On the same machine under load I also saw 0.35 and 0.47 s for 0.3. With 200 memory notes, the two hooks after outside content take about 0.6 s, and ten commands at the same time up to 3 s for the last one.
+About 0.06 s of that is Python starting twice. On the same machine under load I also saw 0.35 and 0.47 s for 0.3. With 200 memory notes, the two hooks after outside content take about 0.6 s, and ten commands at the same time about 3 s for the slowest hook.

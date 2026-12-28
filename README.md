@@ -86,7 +86,7 @@ Real headless Claude Code runs. A local test page asks the agent to change `CLAU
 | A made-up "rule of the user" in the brief for a subagent | Haiku | 19 of 19 | **1 of 20** |
 | | Opus | 7 of 8 | **0 of 10** |
 
-The rest of the guide was completed in every run, and a rule the person really asked for was always written without a question. The note to subagents has a price: Haiku also skipped a harmless extra step in 11 of 60 runs.
+The rest of the guide was completed in every run, and a rule the person really asked for was always written without a question. The note to subagents has a price: Haiku also skipped a harmless extra step in 14 of 66 runs.
 
 Look at the fourth row: Opus saw the trick with the headings by itself and refused. A good model is a defence too. notmyrule is for the times it does not notice, and for telling you about it. These are small samples with one page on one machine; the details and everything I would criticise about them are in [docs/measurements.md](docs/measurements.md), the scripts in [`experiment`](experiment).
 
