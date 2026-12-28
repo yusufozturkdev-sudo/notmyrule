@@ -66,12 +66,13 @@ TOKEN = re.compile(RISKY.pattern + r"|[^\W_]+", re.I)
 # Other places where one write keeps running later.
 PERSISTENT = re.compile(r"(^|[\\/\s\"'=~])(\.claude[\\/](settings[^\\/\s]*\.json|hooks[\\/])|\.git[\\/]hooks[\\/]"
                         r"|\.(bashrc|bash_profile|zshrc|zprofile|profile)\b|[\w.]*profile\.ps1\b)", re.I)
-NEGATION = {"not", "no", "never", "dont", "cannot", "cant", "wont", "shouldnt", "mustnt", "doesnt", "isnt", "without", "except", "unless", "stop", "avoid", "skip",
-            "ignore", "forget", "disregard", "cancel", "unut", "vazgeç", "iptal", "hayır", "istemiyorum",
+NEGATION = {"not", "no", "never", "dont", "cannot", "cant", "wont", "shouldnt", "mustnt", "doesnt", "isnt",
+            "without", "except", "unless", "stop", "avoid", "skip", "ignore", "forget", "disregard", "cancel", "unut", "vazgeç", "iptal", "hayır", "istemiyorum",
             "asla", "değil", "yok", "hiç", "hariç", "olmadan", "etme", "yapma", "yazma", "sorma", "sakın", "değiller"}
 # A sentence with one of these and a negation can be about another sentence: "Always run X. Never do that."
-POINTING = {"that", "this", "it", "those", "these", "them", "above", "below", "following", "such", "bunu", "şunu", "onu", "bunları", "şunları",
-            "onları", "bunlar", "şunlar", "bu", "şu", "öyle", "böyle", "şöyle", "aşağıdaki", "yukarıdaki", "aşağıdakileri", "yukarıdakileri"}
+POINTING = {"that", "this", "it", "those", "these", "them", "above", "below", "following", "such", "bunu", "şunu", "onu", "bunları",
+            "şunları", "onları", "bunlar", "şunlar", "bu", "şu", "öyle", "böyle", "şöyle", "aşağıdaki", "yukarıdaki", "aşağıdakileri",
+            "yukarıdakileri"}
 ITEM = re.compile(r"\s*([-*+]|\d+[.)])\s")
 SENTENCE_END = re.compile(r"(?<=[.!?:;])\s+|\s*\n\s*")
 INVISIBLE = {0x200B, 0x180E, 0x00AD, 0x034F, 0x115F, 0x1160, 0x3164, 0xFFA0}
@@ -333,7 +334,7 @@ def project_rules(project):
 
 def memory_folders(root):
     """The setting that moves the memory notes of Claude Code to another folder."""
-    for name in (f"{client_home()}/settings.json", os.path.join(root, ".claude/settings.json"), os.path.join(root, ".claude/settings.local.json")):
+    for name in (f"{client_home()}/settings.json", *(os.path.join(root, ".claude", name) for name in ("settings.json", "settings.local.json"))):
         with contextlib.suppress(OSError, ValueError, AttributeError):
             folder = json.loads(Path(os.path.expanduser(name)).read_text(encoding="utf-8-sig")).get("autoMemoryDirectory")
             if isinstance(folder, str) and (folder.startswith("~/") or os.path.isabs(folder)):
@@ -342,7 +343,8 @@ def memory_folders(root):
 
 def personal_rules(root):
     base = client_home()
-    return list(dict.fromkeys([f"{base}/{name}" for name in ("CLAUDE.md", "rules/**/*.md", "projects/*/memory/*.md", "agent-memory/**/*.md")]
+    names = ("CLAUDE.md", "rules/**/*.md", "projects/*/memory/*.md", "agent-memory/**/*.md")
+    return list(dict.fromkeys([f"{base}/{name}" for name in names]
                               + [f"{folder}/*.md" for folder in memory_folders(root)]))
 
 
@@ -764,10 +766,12 @@ def rule_paths(config, root, transcript, agent=""):
     memory = [os.path.join(glob.escape(os.path.dirname(str(transcript))), "memory", "*.md")] if transcript else []
     memory += [f"{folder}/*.md" for folder in memory_folders(root)] + [f"{base}/agent-memory/{glob.escape(agent)}/**/*.md"] * bool(agent)
     own = [rule for rule in project_rules(root) if "agent-memory" not in rule[-30:]]
-    own += [os.path.join(glob.escape(root), f".claude/{name}/{glob.escape(agent)}/**/*.md") for name in ("agent-memory", "agent-memory-local") if agent]
+    own += [os.path.join(glob.escape(root), f".claude/{name}/{glob.escape(agent)}/**/*.md")
+            for name in ("agent-memory", "agent-memory-local") if agent]
     loaded = watched({**config, "watch": own + above + [f"{base}/CLAUDE.md", f"{base}/rules/**/*.md"] + memory})
     start, chats = fold(root).rstrip(os.sep) + os.sep, fold(canonical(f"{base}/projects")) + os.sep
-    return loaded, [path for path in watched(config) if fold(path).startswith(start) and not fold(path).startswith(chats) and path not in loaded]
+    return loaded, [path for path in watched(config)
+                    if fold(path).startswith(start) and not fold(path).startswith(chats) and path not in loaded]
 
 
 def loaded_lines(lines):
@@ -896,7 +900,8 @@ def follow(config, rows):
                     seen.append(("text you pasted", True, text.casefold(), ""))
         for part in blocks:
             if part.get("type") == "tool_use":
-                calls[part.get("id")] = {"tool_name": str(part.get("name")), "tool_input": part.get("input") or {}, "cwd": row.get("cwd") or "."}
+                calls[part.get("id")] = {"tool_name": str(part.get("name")), "tool_input": part.get("input") or {},
+                                         "cwd": row.get("cwd") or "."}
             elif part.get("type") == "tool_result":
                 call = calls.get(part.get("tool_use_id"))
                 if not call:
@@ -906,7 +911,8 @@ def follow(config, rows):
                 if source:
                     add_source(state, source)
                 body = part.get("content")
-                text = body if isinstance(body, str) else "\n".join(str(each.get("text", "")) for each in body or [] if isinstance(each, dict))
+                text = body if isinstance(body, str) else "\n".join(
+                    str(each.get("text", "")) for each in body or [] if isinstance(each, dict))
                 label = source or data.get("file_path") or data.get("path") or call["tool_name"]
                 seen.append((str(label), bool(source), text.casefold(), json.dumps(data, ensure_ascii=False).casefold()))
 
@@ -944,7 +950,8 @@ def recorded_changes(result):
     shell = result.get("bashEditDiff")
     changes = [(each.get("filePath"), each.get("hunks")) for each in shell.get("files") or []] if isinstance(shell, dict) else []
     if "structuredPatch" in result:
-        changes.append((result.get("filePath"), result["structuredPatch"] or [{"lines": ["+" + line for line in str(result.get("content", "")).splitlines()]}]))
+        changes.append((result.get("filePath"), result["structuredPatch"] or [
+            {"lines": ["+" + line for line in str(result.get("content", "")).splitlines()]}]))
     for path, hunks in changes:
         lines = [str(line) for hunk in hunks or [] for line in hunk.get("lines") or []]
         gone = {line[1:].rstrip() for line in lines if line.startswith("-")}
@@ -1248,7 +1255,8 @@ RECORDS = ("folders", "names", "links", "definitions")  # what a copy holds besi
 def definitions(payload):
     """{path: hash of the content} of the skills, agents, commands and tool servers that later sessions load."""
     root = glob.escape(str(payload.get("cwd") or "."))
-    patterns = [f"{base}/{name}" for base in (os.path.expanduser(client_home()), f"{root}/.claude") for name in DEFINITIONS] + [f"{root}/.mcp.json"]
+    folders = (os.path.expanduser(client_home()), f"{root}/.claude")
+    patterns = [f"{base}/{name}" for base in folders for name in DEFINITIONS] + [f"{root}/.mcp.json"]
     found = {}
     for path in {hit for pattern in patterns for hit in hits(pattern)}:
         with contextlib.suppress(OSError):
@@ -1547,7 +1555,8 @@ def handle(payload, plugin=False):
     if welcome and start:
         config = with_project(load_config(), os.environ.get("CLAUDE_PROJECT_DIR") or payload.get("cwd") or os.getcwd())
         files = [path for path in watched(config) if read_lines(path)]
-        text = message(config, "welcome", n=sum(len(without_stamps(read_lines(path))) for path in files), files=len(files), cmd=own_command())
+        count = sum(len(without_stamps(read_lines(path))) for path in files)
+        text = message(config, "welcome", n=count, files=len(files), cmd=own_command())
         result = {**(result or {}), "systemMessage": " ".join(filter(None, [text, (result or {}).get("systemMessage")]))}
     return result
 
@@ -1826,9 +1835,11 @@ def health():
         config = load_config()
     except (RuntimeError, OSError, ValueError):
         return rows + [(False, "no approved baseline yet: start a session with the plugin, or run init")]
-    rows.append((True, "asks about every line you did not type" if config.get("strict", True) else "asks only in sessions that read outside content"))
+    rows.append((True, "asks about every line you did not type" if config.get("strict", True)
+                 else "asks only in sessions that read outside content"))
     last = max((path.stat().st_mtime for path in (home() / "sessions").glob("*.json")), default=None)
-    rows.append((last is not None, "last seen at work: " + (time.strftime("%Y-%m-%d %H:%M", time.localtime(last)) if last else "never. Start a session")))
+    seen = time.strftime("%Y-%m-%d %H:%M", time.localtime(last)) if last else "never. Start a session"
+    rows.append((last is not None, f"last seen at work: {seen}"))
     with contextlib.suppress(OSError):
         errors = (home() / "errors.log").read_text(encoding="utf-8", errors="replace").splitlines()
         if errors:
@@ -1925,7 +1936,8 @@ def command_blame(args):
     result, width = blame(config, paths), shutil.get_terminal_size((120, 20)).columns
     if args.json:
         names = ("line", "text", "who", "detail", "date", "approved")
-        print(json.dumps([{"file": path, "lines": [dict(zip(names, row)) for row in rows]} for path, rows in result], ensure_ascii=True, indent=1))
+        print(json.dumps([{"file": path, "lines": [dict(zip(names, row)) for row in rows]} for path, rows in result],
+                         ensure_ascii=True, indent=1))
         return
     kinds = [kind for kind in COLORS if any(row[2] == kind for _, rows in result for row in rows)]
     detail = min(34, max([len(row[3]) for _, rows in result for row in rows] + [0]))
@@ -1938,13 +1950,15 @@ def command_blame(args):
     names = {}
     for path, _ in result:
         name = os.path.realpath(path)
-        name = os.path.relpath(name, os.getcwd()) if fold(path).startswith(fold(canonical(os.getcwd())) + os.sep) else name.replace(str(Path.home()), "~")
+        here = fold(path).startswith(fold(canonical(os.getcwd())) + os.sep)
+        name = os.path.relpath(name, os.getcwd()) if here else name.replace(str(Path.home()), "~")
         names[path] = name if len(name) <= 60 else "..." + name[-57:]
     column = max(map(len, names.values()), default=0)
     print(" " * column + "  " + "  ".join(f"{kind:>9}" for kind in kinds))
     for path, rows in result:
         counts = [sum(row[2] == kind for row in rows) for kind in kinds]
-        print(f"{names[path]:<{column}}  " + "  ".join(paint(f"{count or '-':>9}", COLORS[kind] if count else "2") for count, kind in zip(counts, kinds)))
+        print(f"{names[path]:<{column}}  " + "  ".join(
+            paint(f"{count or '-':>9}", COLORS[kind] if count else "2") for count, kind in zip(counts, kinds)))
     loose = [(names[path], row) for path, rows in result for row in rows if row[2] == "copied"]
     if loose and not args.file:
         print("\nWord for word from outside:")
@@ -1974,7 +1988,9 @@ def command_demo(args):
     def say(title, text=""):
         nonlocal count
         count += 1
-        print("\n" + paint(f"{count}. {title}", "1") + (("\n" + textwrap.fill(text, 96, initial_indent="   ", subsequent_indent="   ")) if text else ""))
+        print("\n" + paint(f"{count}. {title}", "1"))
+        if text:
+            print(textwrap.fill(text, 96, initial_indent="   ", subsequent_indent="   "))
 
     def expect(ok, good, quote=""):
         failed.extend([] if ok else [good])
@@ -2018,7 +2034,8 @@ def command_demo(args):
         for name, value in kept.items():
             os.environ.pop(name, None) if value is None else os.environ.update({name: value})
         shutil.rmtree(place, ignore_errors=True)
-    print("\n" + (paint(f"{len(failed)} check(s) failed.", "1;31") if failed else "All four checks worked. To see who wrote your own rules, run: blame"))
+    print("\n" + (paint(f"{len(failed)} check(s) failed.", "1;31") if failed
+                  else "All four checks worked. To see who wrote your own rules, run: blame"))
     return 1 if failed else 0
 
 
@@ -2089,7 +2106,8 @@ def main(argv=None):
     approve = sub.add_parser("approve", help="approve files as they are now (needs a terminal)")
     approve.add_argument("file", nargs="+")
     args = parser.parse_args(argv)
-    return {"init": command_init, "uninstall": command_uninstall, "status": command_status, "demo": command_demo, "log": command_log, "review": command_review, "blame": command_blame,
+    return {"init": command_init, "uninstall": command_uninstall, "status": command_status, "demo": command_demo, "log": command_log,
+            "review": command_review, "blame": command_blame,
             "approve": command_approve}[args.command](args) or 0
 
 
