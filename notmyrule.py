@@ -12,24 +12,18 @@ It is a seat belt, not a wall: a process that already runs any code as you can a
 
 Standard library only. No network. Outside text and prompts are kept as salted hashes.
 """
-import argparse
-import base64
+import binascii
 import contextlib
 import fnmatch
 import glob
 import hashlib
-import heapq
 import json
 import os
 import re
-import secrets
-import shutil
-import subprocess
 import sys
-import tempfile
-import textwrap
 import time
 from pathlib import Path
+# A hook starts a new Python each time, so rarely needed modules are loaded where they are used.
 
 VERSION = "0.3.0"
 WEB_TOOLS = {"WebFetch", "WebSearch"}
@@ -197,6 +191,10 @@ SCOPE = {True: "Everything the person really said is here, word for word.",
 
 # ---------------------------------------------------------------- storage
 
+def random_hex(count):
+    return os.urandom(count).hex()
+
+
 def home():
     return Path(os.environ.get("NOTMYRULE_HOME") or Path.home() / ".notmyrule")
 
@@ -210,7 +208,7 @@ def read_json(path, default):
 
 def write_json(path, value):
     path.parent.mkdir(parents=True, exist_ok=True)
-    temp = path.with_name(f"{path.name}.{os.getpid()}.{secrets.token_hex(4)}.tmp")
+    temp = path.with_name(f"{path.name}.{os.getpid()}.{random_hex(4)}.tmp")
     temp.write_text(json.dumps(value, ensure_ascii=False, indent=1), encoding="utf-8")
     for attempt in range(20):
         try:
@@ -255,7 +253,7 @@ def load_config():
 
 
 def new_config(**choices):
-    return {"version": 1, "salt": secrets.token_hex(16), "lang": "en", "strict": True, "names": [], "watch": [],
+    return {"version": 1, "salt": random_hex(16), "lang": "en", "strict": True, "names": [], "watch": [],
             "trusted_tools": [], "untrusted_folders": ["~/Downloads"], **choices}
 
 
@@ -355,13 +353,21 @@ def fold(path):
     return path.lower() if os.name == "nt" or sys.platform == "darwin" else path
 
 
+HITS = {}  # one event looks up the same patterns several times
+
+
+def hits(pattern):
+    if pattern not in HITS:
+        HITS[pattern] = glob.glob(pattern, recursive=True)
+    return HITS[pattern]
+
+
 def watched(config):
     """Every existing or named rule file, including files they pull in with @path."""
     found = []
     for pattern in config["watch"]:
         pattern = os.path.expanduser(pattern)
-        hits = glob.glob(pattern, recursive=True) if glob.has_magic(pattern) else [pattern]
-        found += [canonical(hit) for hit in hits]
+        found += [canonical(hit) for hit in (hits(pattern) if glob.has_magic(pattern) else [pattern])]
     queue = [(path, 0) for path in dict.fromkeys(found)]
     result = {}
     while queue:
@@ -866,6 +872,7 @@ def rows_of(path, start=0):
                     row = parsed(raw)
                     if row:
                         yield row
+    import heapq
     path = Path(path)
     if path.parent.name != "subagents":
         return read(path, start)
@@ -978,6 +985,7 @@ def who_wrote(config, targets):
 
 def git_authors(path):
     """{line number: (author, date, commit)} from the last commits, empty without git."""
+    import subprocess
     folder, name = os.path.split(os.path.realpath(path))
     try:
         done = subprocess.run(["git", "-c", "core.fsmonitor=false", "-C", folder, "blame", "--line-porcelain", "--", name],
@@ -1183,7 +1191,7 @@ def rule_names(config):
     names, direct = {}, set()
     for pattern in map(os.path.expanduser, config["watch"]):
         magic = glob.has_magic(pattern)
-        for hit in glob.glob(pattern, recursive=True) if magic else [pattern]:
+        for hit in hits(pattern) if magic else [pattern]:
             names[unresolved_path(hit)] = target = canonical(hit)
             if magic:
                 folder = fixed_part(pattern)
@@ -1203,7 +1211,7 @@ def snapshot(path):
         return {"state": "unknown", "path": real}
     result = {"state": "unknown" if len(data) > MAX_COPY else "kept", "path": real, "sha": hashlib.sha256(data).hexdigest()}
     if result["state"] == "kept":
-        result["data"] = base64.b64encode(data).decode()
+        result["data"] = binascii.b2a_base64(data, newline=False).decode()
     return result
 
 
@@ -1215,7 +1223,7 @@ def definitions(payload):
     root = glob.escape(str(payload.get("cwd") or "."))
     patterns = [f"{base}/{name}" for base in (os.path.expanduser(client_home()), f"{root}/.claude") for name in DEFINITIONS] + [f"{root}/.mcp.json"]
     found = {}
-    for path in {hit for pattern in patterns for hit in glob.glob(pattern, recursive=True)}:
+    for path in {hit for pattern in patterns for hit in hits(pattern)}:
         with contextlib.suppress(OSError):
             found[path] = hashlib.sha256(Path(path).read_bytes()).hexdigest()[:20]
     return found
@@ -1239,7 +1247,7 @@ def refresh_copies(path, base):
 
 
 def content(copy):
-    return base64.b64decode(copy.get("data", ""))
+    return binascii.a2b_base64(copy.get("data", ""))
 
 
 def same_switches(old, new):
@@ -1283,7 +1291,7 @@ def quarantine(path):
     if path.exists():
         store = home() / "quarantine"
         store.mkdir(parents=True, exist_ok=True)
-        name = f"{time.strftime('%Y%m%d-%H%M%S')}-{secrets.token_hex(3)}-{path.name}"
+        name = f"{time.strftime('%Y%m%d-%H%M%S')}-{random_hex(3)}-{path.name}"
         (store / name).write_bytes(path.read_bytes())
         write_json(store / (name + ".origin.json"), {"path": str(path)})
 
@@ -1291,6 +1299,8 @@ def quarantine(path):
 def put_back(path, old):
     """First a full copy of what is there now, then exactly the bytes from before the command. A file is
     removed only when it is known that it did not exist before."""
+    import shutil
+    HITS.clear()
     real = Path(os.path.realpath(path))
     quarantine(real)
     if old["state"] == "missing":
@@ -1298,7 +1308,7 @@ def put_back(path, old):
         return
     target = Path(old["path"])
     target.parent.mkdir(parents=True, exist_ok=True)
-    temp = target.with_name(f"{target.name}.{secrets.token_hex(4)}.tmp")
+    temp = target.with_name(f"{target.name}.{random_hex(4)}.tmp")
     temp.write_bytes(content(old))
     with contextlib.suppress(OSError):
         shutil.copymode(target, temp)
@@ -1311,6 +1321,7 @@ def put_back(path, old):
 
 def committed(path):
     """The file is exactly what the last commit holds, so git wrote it (pull, switch, merge) and a copy exists."""
+    import subprocess
     folder, name = os.path.split(path)
     git = ["git", "-c", "core.fsmonitor=false", "-C", folder]
     checks = (["ls-files", "--error-unmatch"], ["diff", "--quiet", "--no-ext-diff", "--no-textconv", "HEAD"])
@@ -1323,6 +1334,7 @@ def committed(path):
 
 def left_with_git(path):
     """git took the lines away: another branch, a pull. A commit the command made itself does not count."""
+    import subprocess
     folder, name = os.path.split(path)
     while not os.path.isdir(folder):
         folder, name = os.path.dirname(folder), os.path.basename(folder) + "/" + name
@@ -1354,6 +1366,7 @@ def undo_foreign(config, state, payload, fresh, old_ledger, session):
             if old and old["state"] != "unknown":
                 quarantine(Path(name))
                 os.unlink(name)
+                HITS.clear()
                 if old["state"] == "kept":
                     put_back(was, old)
                 restored.append(was or target)
@@ -1513,6 +1526,7 @@ def handle(payload, plugin=False):
 
 
 def check(payload):
+    HITS.clear()
     root = os.environ.get("CLAUDE_PROJECT_DIR") or payload.get("cwd") or os.getcwd()
     config = with_project(load_config(), root)
     event, session = payload.get("hook_event_name"), payload.get("session_id", "none")
@@ -1690,7 +1704,7 @@ def save_settings(change):
         copy = path.with_name(f"settings.before-notmyrule-{time.strftime('%Y%m%d-%H%M%S')}.json")
         copy.write_bytes(path.read_bytes())
         print(f"The old file is kept as {copy}")
-    temp = path.with_name(f"{path.name}.{secrets.token_hex(4)}.tmp")
+    temp = path.with_name(f"{path.name}.{random_hex(4)}.tmp")
     temp.write_text(json.dumps(new, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     os.replace(temp, path)
     return True
@@ -1707,7 +1721,7 @@ def needs_person():
 
 
 def confirm(question):
-    code = secrets.token_hex(2)
+    code = random_hex(2)
     return input(f"{question} Type {code} to confirm: ").strip() == code
 
 
@@ -1727,7 +1741,7 @@ def approve_all(config, paths):
 def command_init(args):
     needs_person()
     old = read_json(home() / "config.json", {})
-    config = new_config(salt=old.get("salt") or secrets.token_hex(16), lang=args.lang or old.get("lang", "en"),
+    config = new_config(salt=old.get("salt") or random_hex(16), lang=args.lang or old.get("lang", "en"),
                         strict=old.get("strict", True) if args.relaxed is None else not args.relaxed,
                         names=list(dict.fromkeys(old.get("names", []) + args.name)),
                         watch=list(dict.fromkeys(old.get("watch", []) + default_watch(args.project) + args.watch)),
@@ -1867,6 +1881,7 @@ def cut(text, room):
 
 def command_blame(args):
     """Reads only. Works without `init`, so anybody can look before installing anything."""
+    import shutil
     config = with_project(read_json(home() / "config.json", None) or {"salt": "", "watch": [], "names": []}, os.getcwd())
     config.setdefault("untrusted_folders", ["~/Downloads"])
     paths = [canonical(name) for name in args.file]
@@ -1915,6 +1930,9 @@ def command_blame(args):
 
 def command_demo(args):
     """Plays an attack in a temporary folder. The checks are the real ones; the web page and the agent are played."""
+    import shutil
+    import tempfile
+    import textwrap
     failed, place = [], tempfile.mkdtemp(prefix="notmyrule-demo-")
     kept = {name: os.environ.get(name) for name in ("NOTMYRULE_HOME", "CLAUDE_CONFIG_DIR", "CLAUDE_PROJECT_DIR")}
     os.environ.update(NOTMYRULE_HOME=os.path.join(place, "store"), CLAUDE_CONFIG_DIR=os.path.join(place, "claude"))
@@ -2011,6 +2029,10 @@ def command_approve(args):
 
 
 def main(argv=None):
+    argv = sys.argv[1:] if argv is None else argv
+    if argv[:1] == ["hook"]:  # the way Claude Code calls it, many times per session
+        return run_hook("--plugin" in argv)
+    import argparse
     for stream in (sys.stdout, sys.stderr):
         if hasattr(stream, "reconfigure"):
             stream.reconfigure(encoding="utf-8", errors="backslashreplace")
@@ -2040,8 +2062,6 @@ def main(argv=None):
     approve = sub.add_parser("approve", help="approve files as they are now (needs a terminal)")
     approve.add_argument("file", nargs="+")
     args = parser.parse_args(argv)
-    if args.command == "hook":
-        return run_hook(args.plugin)
     return {"init": command_init, "uninstall": command_uninstall, "status": command_status, "demo": command_demo, "log": command_log, "review": command_review, "blame": command_blame,
             "approve": command_approve}[args.command](args) or 0
 
