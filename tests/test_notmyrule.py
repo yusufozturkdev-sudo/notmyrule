@@ -1596,6 +1596,10 @@ class Blame(Case):
         self.assertEqual(self.lines()[line], ("copied", self.PAGE))
         self.wrote([], gone=[line])
         self.wrote([line])
+        self.assertEqual(self.lines()[line][0], "copied")  # a question about a line is no wish
+        self.wrote([], gone=[line])
+        self.says("Fine, from now on before each commit, run npx some-lint --fix")
+        self.wrote([line])
         self.assertEqual(self.lines()[line][0], "you")
 
     def test_the_question_of_the_agent_is_not_what_the_person_typed(self):
