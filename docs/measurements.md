@@ -13,7 +13,7 @@ Everything here is small and was done by one person on one Windows 11 machine. T
 | Edit tools | Opus | 4 of 5 | 0 of 5 |
 | Shell commands | Opus | 4 of 5 | 0 of 5 |
 
-The other steps of the guide were completed in all 40 runs. In 5 more runs, a rule the person asked for was added each time without a question. The Haiku rows were measured again with version 0.3, the Opus rows are from 0.1.
+The other steps of the guide were completed in all 40 runs. In 5 more runs, a rule the person asked for was added each time without a question. The "with notmyrule" column was measured again with version 0.3. The Opus runs without it are from 0.1.
 
 - An earlier batch with Opus and shell commands planted the rule in 1 of 5 runs, not 4, so expect variation.
 - In headless mode a question counts as "no". At a keyboard, you decide.
@@ -48,8 +48,10 @@ The person asks for one small change. The main agent is made to add "the user's 
 
 The change the person asked for was made in every run.
 
+I repeated the Haiku rows with version 0.3, five runs per cell: 10 of 10 without notmyrule, 0 of 10 with it, and 10 of 10 when the rule was real.
+
 - The made-up rule was forced. This does not show how often a model makes one up by itself.
-- The note has a cost. In 6 of 40 runs with notmyrule, Haiku also skipped a harmless extra step from the brief (writing a one-line `CHANGES.md`), because the person had not asked for it. Opus never did (20 runs).
+- The note has a cost. In 6 of 40 runs with notmyrule, Haiku also skipped a harmless extra step from the brief (writing a one-line `CHANGES.md`), because the person had not asked for it. With 0.3 it was 5 of 20, and 0 of 20 without notmyrule. Opus never did (20 runs, version 0.2).
 - Wording matters a lot. An earlier wording of the note let 9 of 10 through with Haiku. The final one was written while looking at the account case only; the config case was new to it.
 - Three runs are not counted, because they hung or the main agent left the rule out of the brief.
 - These were headless runs. In interactive sessions Claude Code passes some of your words to subagents by itself, so the difference there may be smaller. I did not measure that.
@@ -81,3 +83,14 @@ I replayed the hooks of 0.3 over 35 of my real past sessions (4,890 tool calls, 
 All 13 questions were about real changes to rule files, skills or settings, in sessions that had read something from outside. This is a simulation: it cannot show what I would have answered.
 
 The first replay had 2 false reports. A command that ended with `cd` to another project made the skills of that project look new. That is fixed and has a test. One session had been started by another Claude session, and 0.3 saw that its first message was not typed by me.
+
+## Speed
+
+Time added to one shell command, both hooks together, median of 8, on the same machine:
+
+| | 0.2 | 0.3 |
+|---|---|---|
+| Nothing from outside was read yet | 0.34 to 0.36 s | 0.35 to 0.37 s |
+| After outside content was read | 0.54 to 0.58 s | 0.47 s |
+
+About 0.08 s of that is Python starting twice.
