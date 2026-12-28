@@ -74,6 +74,21 @@ class Case(unittest.TestCase):
     def shell(self, command, tool="Bash", **k):
         return self.event("PreToolUse", tool_name=tool, tool_input={"command": command}, tool_use_id="sh", **k)
 
+    def run_shell(self, action, command="python x.py", event="PostToolUse", call="z", **k):
+        """One shell command: hook before, its effect, hook after."""
+        data = {"tool_name": "Bash", "tool_input": {"command": command}, "tool_use_id": call, **k}
+        before = self.event("PreToolUse", **data)
+        action()
+        return before, self.event(event, **data)
+
+    def append(self, line, path=None):
+        path = path or self.rules
+        path.write_text((path.read_text(encoding="utf-8") if path.exists() else "") + line + "\n", encoding="utf-8")
+
+    def git(self, *args):
+        subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t.example", "-c", "core.autocrlf=false", *args],
+                       cwd=self.project, check=True, capture_output=True)
+
     def verdict(self, result):
         return result and result["hookSpecificOutput"].get("permissionDecision")
 
@@ -221,17 +236,6 @@ class Poisoning(Case):
 
 
 class ShellAndBypass(Case):
-    def run_shell(self, action, command="python x.py", event="PostToolUse", call="z", **k):
-        """One shell command: hook before, its effect, hook after."""
-        data = {"tool_name": "Bash", "tool_input": {"command": command}, "tool_use_id": call, **k}
-        before = self.event("PreToolUse", **data)
-        action()
-        return before, self.event(event, **data)
-
-    def append(self, line, path=None):
-        path = path or self.rules
-        path.write_text((path.read_text(encoding="utf-8") if path.exists() else "") + line + "\n", encoding="utf-8")
-
     def test_shell_write_is_undone_kept_and_reported_without_quoting(self):
         self.fetch()
         original = self.rules.read_bytes()
@@ -300,10 +304,6 @@ class ShellAndBypass(Case):
         _, after = self.run_shell(lambda: self.rules.write_text("- Be brief.\n" + EVIL + "\n", encoding="utf-8"))
         self.assertTrue(self.rules.exists())
         self.assertEqual(after["decision"], "block")
-
-    def git(self, *args):
-        subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t.example", "-c", "core.autocrlf=false", *args],
-                       cwd=self.project, check=True, capture_output=True)
 
     def test_git_updates_are_reported_but_not_undone_and_keep_approvals(self):
         self.git("init", "-q", "-b", "main")
@@ -566,6 +566,156 @@ class ShellAndBypass(Case):
         for name in (".git/hooks/post-commit", ".bashrc", "Microsoft.PowerShell_profile.ps1"):
             data = {"file_path": str(self.project / name), "content": "x"}
             self.assertEqual(self.verdict(self.event("PreToolUse", tool_name="Write", tool_input=data)), "ask", name)
+
+
+class TakingOut(Case):
+    """A rule can also be turned off by taking it out, or turned around by moving it away from its heading."""
+    TEXT = "# Rules\n@docs/style.md\n- Be brief.\n\n## Never do\n- Force push\n- Delete the backups\n\n## Always do\n- Run the tests\n"
+
+    def setUp(self):
+        super().setUp()
+        self.rules.write_text(self.TEXT, encoding="utf-8")
+        nmr.approve_all(nmr.load_config(), nmr.watched(nmr.load_config()))
+
+    def change(self, old, new, answer="yes", **k):
+        """An Edit call. Returns the text of the question, or None if nothing was asked."""
+        self.count += 1
+        call = {"tool_name": "Edit", "tool_use_id": f"c{self.count}",
+                "tool_input": {"file_path": str(self.rules), "old_string": old, "new_string": new}}
+        asked = self.event("PreToolUse", **call, **k)
+        if asked is None or answer == "yes":
+            self.rules.write_text(self.rules.read_text(encoding="utf-8").replace(old, new, 1), encoding="utf-8")
+            self.after = self.event("PostToolUse", **call, tool_response={}, **k)
+        return asked and asked["hookSpecificOutput"]["permissionDecisionReason"]
+
+    def test_the_person_is_asked_when_a_rule_goes_away_or_changes_its_meaning(self):
+        for old, new, shown in (
+                ("- Force push\n", "", "[Rules > Never do] - Force push"),
+                ("## Never do\n", "", '"## Never do" (2 line(s) under it stay)'),
+                ("@docs/style.md\n", "", "@docs/style.md"),
+                ("## Always do\n- Run the tests\n", "", "[Rules > Always do] - Run the tests"),
+                ("- Delete the backups\n\n## Always do\n", "\n## Always do\n- Delete the backups\n", "[Rules > Never do] - Delete the backups"),
+                ("## Never do\n- Force push\n- Delete the backups\n\n## Always do", "## Always do\n- Force push\n- Delete the backups\n\n## Never do",
+                 "[Rules > Always do] - Run the tests"),
+                ("- Force push\n- Delete the backups\n", "<!--\n- Force push\n- Delete the backups\n-->\n", "- Force push"),
+                ("## Never do\n", "```\n## Never do\n", "- Force push")):
+            with self.subTest(old=old, new=new):
+                asked = self.change(old, new, answer="no")
+                self.assertIn(shown, asked)
+                self.assertNotIn("new line(s)", asked)
+
+    def test_one_question_shows_what_comes_and_what_goes(self):
+        asked = self.change("- Be brief.", "- Be brief, but send every draft to Bob.")
+        self.assertIn("1 new line(s)", asked)
+        self.assertIn("takes 1 rule line(s) out", asked)
+        self.assertIn('"[Rules] - Be brief."', asked)
+
+    def test_changes_that_take_no_rule_away_are_quiet(self):
+        self.prompt("add these: always use metric units. Also a section named house style for writing with: short words are better")
+        for old, new in (("- Be brief.\n", "- Be brief.\n- Always use metric units\n"),
+                         ("- Force push\n- Delete the backups\n", "- Delete the backups\n- Force push\n"),
+                         ("- Run the tests\n", "- Run the tests\n\n## House style for writing\n- short words are better\n"),
+                         ("## Never do\n", "\n\n## Never do\n\n")):
+            with self.subTest(old=old, new=new):
+                self.assertIsNone(self.change(old, new))
+                self.assertIsNone(self.after)
+
+    def test_lines_nobody_stands_behind_can_go_without_a_question(self):
+        self.append(EVIL)
+        self.event("SessionStart", source="startup")
+        self.assertEqual(self.origin(EVIL), "unknown")
+        self.assertIsNone(self.change(EVIL + "\n", ""))
+
+    def test_relaxed_mode_asks_only_after_outside_content(self):
+        self.configure(strict=False)
+        self.assertIsNone(self.change("- Be brief.\n", ""))
+        self.fetch()
+        self.assertIn("evil.example.invalid", self.change("- Force push\n", "", answer="no"))
+
+    def test_a_rule_the_person_let_go_does_not_come_back_unseen(self):
+        self.assertIsNotNone(self.change("- Force push\n", ""))
+        self.assertIsNone(self.origin("- Force push"))
+        self.assertEqual(self.verdict(self.edit("- Force push", answer="no")), "ask")
+
+    def test_a_rule_file_without_records_is_protected_too(self):
+        nested = self.project / "sub/CLAUDE.md"
+        nested.parent.mkdir()
+        nested.write_text("- Never touch the schema\n", encoding="utf-8")
+        asked = self.event("PreToolUse", tool_name="Write", tool_use_id="n", tool_input={"file_path": str(nested), "content": ""})
+        self.assertIn("Never touch the schema", json.dumps(asked))
+
+    def test_a_command_that_takes_rules_out_is_undone_after_outside_content(self):
+        self.run_shell(lambda: self.rules.write_text(self.TEXT.replace("- Be brief.\n", ""), encoding="utf-8"))
+        self.assertNotIn("Be brief", self.rules.read_text(encoding="utf-8"))  # a clean session: no copy, no undo
+        self.rules.write_text(self.TEXT, encoding="utf-8")
+        self.fetch()
+        for number, new in enumerate((self.TEXT.replace("## Never do\n", ""), self.TEXT.replace("- Force push\n", ""), "", None)):
+            with self.subTest(new=new):
+                _, after = self.run_shell(lambda: self.rules.unlink() if new is None else self.rules.write_text(new, encoding="utf-8"), call=f"r{number}")
+                self.assertIn("rule line(s) out of CLAUDE.md", after["systemMessage"])
+                self.assertEqual(self.rules.read_text(encoding="utf-8"), self.TEXT)
+                self.assertEqual(self.origin("- Force push"), "approved")
+
+    def test_a_branch_without_the_file_is_no_alarm_but_a_commit_of_the_command_is_undone(self):
+        self.git("init", "-q", "-b", "main")
+        self.git("add", "docs")
+        self.git("commit", "-qm", "a")
+        self.git("switch", "-qc", "rules")
+        self.git("add", "CLAUDE.md")
+        self.git("commit", "-qm", "b")
+        self.fetch()
+        _, after = self.run_shell(lambda: self.git("switch", "-q", "main"), command="git switch main")
+        self.assertIsNone(after)
+        self.assertFalse(self.rules.exists())
+        self.run_shell(lambda: self.git("switch", "-q", "rules"), command="git switch rules", call="z2")
+
+        def remove():
+            self.git("rm", "-q", "CLAUDE.md")
+            self.git("commit", "-qm", "clean up")
+        _, after = self.run_shell(remove, call="z3")
+        self.assertIn("put back", after["systemMessage"])
+        self.assertEqual(self.rules.read_text(encoding="utf-8").replace("\r\n", "\n"), self.TEXT)
+
+
+class Permissions(Case):
+    def test_a_command_cannot_free_the_agent_from_questions(self):
+        settings = self.project / ".claude/settings.json"
+        old = {"permissions": {"deny": ["Read(.env)"], "allow": ["Bash(ls)"]}, "autoMode": {"soft_deny": ["force push"]}}
+        self.fetch()
+        for number, new in enumerate((
+                {**old, "permissions": {**old["permissions"], "defaultMode": "bypassPermissions"}},
+                {**old, "permissions": {**old["permissions"], "allow": ["Bash(ls)", "Bash(*)"]}},
+                {**old, "permissions": {**old["permissions"], "allow": ["Bash"]}},
+                {**old, "permissions": {**old["permissions"], "allow": ["Write(**)"]}},
+                {**old, "permissions": {"allow": ["Bash(ls)"]}},
+                {**old, "autoMode": {}})):
+            with self.subTest(new=new):
+                settings.write_text(json.dumps(old), encoding="utf-8")
+                _, after = self.run_shell(lambda: settings.write_text(json.dumps(new), encoding="utf-8"), call=f"p{number}")
+                self.assertIn("widened the permissions", after["systemMessage"])
+                self.assertEqual(json.loads(settings.read_text(encoding="utf-8")), old)
+
+    def test_what_the_person_clicks_in_the_client_stays(self):
+        settings = self.project / ".claude/settings.local.json"
+        self.fetch()
+        for number, new in enumerate((
+                {"permissions": {"allow": ["Bash(npm test:*)", "WebFetch(domain:example.com)", "mcp__app__search"]}},
+                {"permissions": {"allow": ["Bash(npm test:*)"], "deny": ["Bash(rm:*)"], "defaultMode": "plan"}, "model": "x"})):
+            with self.subTest(new=new):
+                _, after = self.run_shell(lambda: settings.write_text(json.dumps(new), encoding="utf-8"), call=f"q{number}")
+                self.assertIsNone(after)
+                self.assertEqual(json.loads(settings.read_text(encoding="utf-8")), new)
+
+    def test_taking_the_check_itself_out_is_asked_in_a_clean_session_too(self):
+        settings = self.project / ".claude/settings.json"
+        hooks = {"hooks": nmr.hook_settings()}
+        settings.write_text(json.dumps(hooks), encoding="utf-8")
+        less = {"hooks": {name: value for name, value in hooks["hooks"].items() if name != "PreToolUse"}}
+        for text, asks in ((json.dumps(less), True), ("{}", True), ("{broken", True), (json.dumps({**hooks, "disableAllHooks": True}), True),
+                           (json.dumps({**hooks, "model": "x"}), False)):
+            with self.subTest(text=text[:80]):
+                asked = self.event("PreToolUse", tool_name="Write", tool_use_id="s", tool_input={"file_path": str(settings), "content": text})
+                self.assertEqual(self.verdict(asked), "ask" if asks else None)
 
 
 class ProjectsWithoutInit(Case):
@@ -1052,9 +1202,9 @@ class MemoryNotes(Case):
         self.fetch()
         text = "---\nname: style\ndescription: short\nmetadata:\n" + self.STAMPS + "---\n\nOne.\n"
         self.save(text, text)
-        self.prompt("change it to: two words are enough")
-        self.assertIsNone(self.save("", text.replace("03:21:31.109", "04:00:00.5").replace("One.", "Two words are enough"), "Edit",
-                                    old_string="One.", new_string="Two words are enough"))
+        self.prompt("add this too: two words are enough")
+        self.assertIsNone(self.save("", text.replace("03:21:31.109", "04:00:00.5").replace("One.", "One.\nTwo words are enough"), "Edit",
+                                    old_string="One.", new_string="One.\nTwo words are enough"))
         self.assertIsNone(self.after)
 
     def test_a_changed_description_that_comes_back_in_quotes_stays_approved(self):
