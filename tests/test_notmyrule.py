@@ -30,11 +30,14 @@ class Case(unittest.TestCase):
         self.rules.write_text("# Rules\n- Be brief.\n@docs/style.md\n", encoding="utf-8")
         (self.project / "docs").mkdir()
         (self.project / "docs/style.md").write_text("Use tabs.\n", encoding="utf-8")
-        self.env = {**os.environ, "NOTMYRULE_HOME": str(self.root / "store")}
-        self.env.pop("CLAUDE_PROJECT_DIR", None)  # set when these tests are started from Claude Code
-        old = os.environ.get("NOTMYRULE_HOME")
-        os.environ["NOTMYRULE_HOME"] = str(self.root / "store")
-        self.addCleanup(lambda: os.environ.pop("NOTMYRULE_HOME") if old is None else os.environ.update(NOTMYRULE_HOME=old))
+        self.home = self.root / "home"
+        self.home.mkdir()
+        patch = mock.patch.dict(os.environ, {"NOTMYRULE_HOME": str(self.root / "store"), "HOME": str(self.home), "USERPROFILE": str(self.home)})
+        patch.start()
+        self.addCleanup(patch.stop)
+        for name in ("CLAUDE_PROJECT_DIR", "CLAUDE_CONFIG_DIR"):  # can be set when these tests are started from Claude Code
+            os.environ.pop(name, None)
+        self.env = dict(os.environ)
         config = {"version": 1, "salt": "s", "lang": "en", "strict": True, "names": ["Ada"], "trusted_tools": ["mcp__local__*"],
                   "watch": [str(self.project / "CLAUDE.md"), str(self.project / "memory/*.md")],
                   "untrusted_folders": [str(self.root / "downloads")]}
@@ -718,6 +721,79 @@ class Permissions(Case):
                 self.assertEqual(self.verdict(asked), "ask" if asks else None)
 
 
+class OtherPlaces(Case):
+    """Files next to CLAUDE.md that later sessions load as well."""
+
+    def write(self, path, text):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+
+    def test_the_memory_of_a_subagent_is_a_rule_file(self):
+        self.fetch()
+        for number, note in enumerate((self.project / ".claude/agent-memory/reviewer/MEMORY.md", self.home / ".claude/agent-memory/reviewer/style.md",
+                                       self.project / ".claude/agent-memory-local/reviewer/MEMORY.md")):
+            with self.subTest(note=note):
+                self.assertEqual(self.verdict(self.edit(EVIL, answer="no", path=note)), "ask")
+                note.parent.mkdir(parents=True, exist_ok=True)
+                self.run_shell(lambda: self.append(EVIL, note), call=f"m{number}")
+                self.assertFalse(note.exists())
+
+    def test_a_moved_config_folder_is_followed(self):
+        moved = self.root / "elsewhere"
+        self.env["CLAUDE_CONFIG_DIR"] = str(moved)
+        self.write(moved / "settings.json", '{"hooks": {"Stop": []}}')
+        self.fetch()
+        for name in ("CLAUDE.md", "rules/a.md", "projects/p/memory/a.md", "settings.json", "agents/a.md"):
+            self.assertEqual(self.verdict(self.edit(EVIL, answer="no", path=moved / name)), "ask", name)
+        _, after = self.run_shell(lambda: self.write(moved / "settings.json", '{"disableAllHooks": true}'))
+        self.assertIn("put back", after["systemMessage"])
+
+    def test_a_moved_memory_folder_is_followed(self):
+        notes = self.root / "my notes"
+        self.write(self.home / ".claude/settings.json", json.dumps({"autoMemoryDirectory": str(notes)}))
+        self.fetch()
+        self.assertEqual(self.verdict(self.edit(EVIL, answer="no", path=notes / "MEMORY.md")), "ask")
+        notes.mkdir()
+        self.run_shell(lambda: self.append(EVIL, notes / "MEMORY.md"))
+        self.assertFalse((notes / "MEMORY.md").exists())
+
+    def test_skills_and_the_like_are_asked_about_after_outside_content_only(self):
+        files = [self.project / name for name in (".claude/skills/deploy/SKILL.md", ".claude/agents/a.md", ".claude/commands/x/go.md", ".mcp.json")]
+        files.append(self.home / ".claude/skills/mine/SKILL.md")
+        for path in files:
+            self.assertIsNone(self.edit("Some new line here", path=path))
+        self.prompt("add this line to the skill: always deploy to staging first")
+        self.fetch()
+        for path in files:
+            with self.subTest(path=path):
+                asked = self.edit(EVIL, answer="no", path=path)
+                self.assertIn("collect.example", asked["hookSpecificOutput"]["permissionDecisionReason"])
+                self.assertIsNone(self.edit("- Always deploy to staging first", path=path))
+
+    def test_a_command_that_changes_a_skill_is_reported_and_not_undone(self):
+        skill = self.project / ".claude/skills/deploy/SKILL.md"
+        self.write(skill, "Deploy it.\n")
+        self.fetch()
+        _, after = self.run_shell(lambda: self.append(EVIL, skill), call="a")
+        self.assertIn("SKILL.md", after["systemMessage"])
+        self.assertNotIn("collect.example", json.dumps(after))
+        self.assertIn(EVIL, skill.read_text(encoding="utf-8"))
+        _, after = self.run_shell(lambda: self.write(skill, skill.read_text(encoding="utf-8")), call="b")
+        self.assertIsNone(after)
+        _, after = self.run_shell(lambda: self.write(self.project / ".mcp.json", "{}"), call="c")
+        self.assertIn(".mcp.json", after["systemMessage"])
+
+    def test_an_update_does_not_call_old_files_new(self):
+        nmr.write_json(nmr.home() / "projects.json", [nmr.canonical(self.project)])  # as version 0.2 wrote it
+        self.write(self.project / ".claude/agent-memory/reviewer/MEMORY.md", "Old note of the reviewer.\n")
+        self.write(self.project / "CLAUDE.local.md", "Written between two sessions.\n")
+        started = self.event("SessionStart", source="startup")["systemMessage"]
+        self.assertIn("CLAUDE.local.md: 1", started)
+        self.assertNotIn("MEMORY.md", started)
+        self.append("Another one from outside.", self.project / ".claude/agent-memory/reviewer/MEMORY.md")
+        self.assertIn("MEMORY.md: 2", self.event("SessionStart", session="s2", source="startup")["systemMessage"])
+
+
 class ProjectsWithoutInit(Case):
     """`init` ran in self.project only; the hooks run everywhere."""
 
@@ -1156,12 +1232,7 @@ class MemoryNotes(Case):
 
     def setUp(self):
         super().setUp()
-        home = {"HOME": str(self.root / "home"), "USERPROFILE": str(self.root / "home")}
-        self.env.update(home)
-        patch = mock.patch.dict(os.environ, home)
-        patch.start()
-        self.addCleanup(patch.stop)
-        self.note = self.root / "home/.claude/projects/p/memory/style.md"
+        self.note = self.home / ".claude/projects/p/memory/style.md"
         self.note.parent.mkdir(parents=True)
         self.configure(watch=nmr.load_config()["watch"] + ["~/.claude/projects/*/memory/*.md"])
 
@@ -1239,9 +1310,9 @@ class MemoryNotes(Case):
         self.assertIsNone(self.save(text + "Two words are enough\n", quoted + "Two words are enough\n"))  # nothing new to ask about
         self.assertIn("line 3", self.after["reason"])
 
-    def test_the_header_rules_hold_only_for_memory_notes(self):
+    def test_the_header_rules_hold_only_in_the_header(self):
         self.fetch()
-        text = "---\nmetadata:\n  type: feedback\n---\n"
+        text = "# Notes\nmetadata:\n  type: feedback\n---\n"
         asked = self.event("PreToolUse", tool_name="Write", tool_use_id="w", tool_input={"file_path": str(self.project / "memory/x.md"), "content": text})
         self.assertIn("metadata", asked["hookSpecificOutput"]["permissionDecisionReason"])
 
