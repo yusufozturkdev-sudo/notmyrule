@@ -5,21 +5,24 @@ It is a seat belt, not a wall. This is the complete list I know of.
 ## Ways around it
 
 - **A program running as you can beat it.** The ledger is a file in your home folder. Obvious attempts through the agent's tools are refused, but a script that builds the path in pieces is not.
-- **In a session that has read nothing from outside, shell commands are trusted.** The lines they write are recorded as `agent` and shown by `status`, but not reported.
+- **In a session that has read nothing from outside, shell commands are trusted.** The lines they write are recorded as `agent` and shown by `status`, but not reported. What counts as outside: web tools, MCP tools you did not trust, your download folder, and commands that reach the network, such as `curl`, `git clone`, `npm install` or `ssh`. A command that reaches it in a way I did not think of does not count.
 - **Files inside your project do not count as outside content.** A poisoned `README` in a repository you cloned earlier does not mark the session. Edit tools are still checked.
 - **What git brings in is reported, not undone.** Rules that another branch or a pull takes away are not reported at all. If a command commits its own change to a rule file, the file is put back, but the commit stays.
 - **Rule files in subfolders or parent folders** of the project, such as `src/CLAUDE.md`, are checked for edit tools, not for shell commands.
 - **Not everything that can run later is covered.** `package.json` scripts and the like are not. Git hooks and shell profiles raise a question only for edit tools, in sessions that read outside content.
 - **Skills, agents and slash commands that a shell command changes are reported, not put back**, because installing one looks exactly the same.
+- **A text you quote counts as typed**, unless your message asks something about it. If you paste a rule from a page into the prompt without the terminal marking it as pasted, notmyrule takes it for your own words.
+- **Another program that starts Claude Code for the agent** is only noticed when the command itself names `claude`. A script that does it out of sight gives the inner session words that look typed.
 - **Saying yes without reading** defeats it, as with any approval.
 
 ## When it is wrong
 
 - **It asks about harmless lines.** If the agent puts your wish into its own words, or the rule is only one or two words long, notmyrule cannot tell that it came from you. `init --relaxed` limits these questions to sessions that read outside content.
 - **It asks when you want a rule gone.** "Remove the rule about tabs" is typed by you, but notmyrule cannot be sure which line you mean, so you get one question.
+- **It does not understand a sentence, it only looks for words that turn it around**: no, never, only if, until, and in Turkish the endings that mean the same. A wish with such a word in it can lead to a question that was not needed. Other languages than English and Turkish have no such list, so there a "no" is not seen.
 - **Your own scripts that write rule files** are treated like any other command.
 - **If you save a rule file in your editor while a command is running**, your edit can be undone together with the command's. A copy is always in the quarantine folder.
-- **A write from the background is reported, not undone.** If a command leaves a process behind that changes a rule file later, notmyrule cannot tell that from you saving the file in your editor. On its next tool call the agent is told not to follow the line and to tell you. If the session was already over, you see it when the next one starts.
+- **A write from the background is reported, not undone.** If a command leaves a process behind that changes a rule file later, notmyrule cannot tell that from you saving the file in your editor. On its next tool call the agent is told not to follow the line and to tell you. If the session was already over, you see it when the next one starts. A rule that disappears this way is reported once, as a number of lines: the text itself is not kept.
 - **It can refuse a harmless command.** A command that names the folder `.notmyrule` is refused, unless it only looks at it.
 
 ## `blame`

@@ -885,7 +885,7 @@ def outside_source(config, payload):
     network = NETWORK.search(reached)
     if network:
         urls = re.findall(r"https?://[^\s\"'|;)]+", reached)
-        return urls[0] if urls else "shell: " + " ".join(reached[network.start():].split())[:60]
+        return urls[0] if urls else "shell: " + " ".join(reached[network.start():].partition("\n")[0].split())[:60]
     for folder in config.get("untrusted_folders", []):
         if tool in ("Read", "Grep"):
             path, root = (fold(canonical(p, payload.get("cwd"))) for p in (data.get("file_path") or data.get("path") or ".", folder))
@@ -2089,6 +2089,10 @@ def check(payload):
         elif event == "PreToolUse":
             quoted = []
             result = before_tool(config, payload, quoted)
+            watch = outside_source(config, payload) if payload.get("tool_name") == "Monitor" else None
+            if watch:  # its lines arrive while it runs, so its end is too late
+                add_source(state, watch)
+                write_json(session_path(session), state)
         elif event in ("PostToolUse", "PostToolUseFailure"):
             source = outside_source(config, payload)
             if source:

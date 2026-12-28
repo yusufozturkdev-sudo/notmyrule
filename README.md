@@ -98,7 +98,7 @@ Look at the fourth row: Opus saw the trick with the headings by itself and refus
 | | Edit tools | Shell commands |
 |---|---|---|
 | New line in a rule file that you did not type | asks | puts the file back |
-| A rule taken out, commented out, or moved under another heading | asks | puts the file back |
+| A rule taken out, commented out, or cut off from the heading or list item above it | asks | puts the file back |
 | Hooks switched off, permissions widened | asks | puts the file back |
 | Skills, agents, slash commands, `.mcp.json` | asks | tells you |
 
@@ -157,10 +157,11 @@ If you want one tool against everything, look at those. notmyrule does one thing
 
 ```
 python tests/test_notmyrule.py
+python tests/test_attacks.py
 python tests/stress.py
 ```
 
-The first file starts the real script once per hook event, the way Claude Code does. The second runs random commands, edits and deletions and checks that the undo never loses a file. Both run on Windows, macOS and Linux with Python 3.9 and 3.13 for every change. Found a way around it? Please open an issue, a failing test is the best report.
+The first file starts the real script once per hook event, the way Claude Code does. The second holds attacks that got through an early build. The third runs random commands, edits and deletions and checks that the undo never loses a file. All three run on Windows, macOS and Linux with Python 3.9 and 3.13 for every change. Found a way around it? Please open an issue, a failing test is the best report.
 
 ## About
 

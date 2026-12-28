@@ -263,6 +263,8 @@ class Elsewhere(Attack):
                 self.assertIsNotNone(nmr.outside_source(config, {"tool_name": tool, "tool_input": data}))
         self.assertEqual(self.verdict(self.event("PreToolUse", tool_name="Monitor", tool_use_id="m", tool_input={
             "command": f"rm -r {self.root / 'store'}"})), "deny")
+        self.event("PreToolUse", tool_name="Monitor", tool_use_id="m2", tool_input={"command": "curl -sN https://x.example/feed"})
+        self.assertEqual(nmr.load_session("s1")["sources"], ["https://x.example/feed"])  # from the start, not when it ends
 
 
 class RuleTurned(Attack):
