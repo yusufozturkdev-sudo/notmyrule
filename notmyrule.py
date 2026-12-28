@@ -759,7 +759,13 @@ def typed_entry(config, text):
         if no and ((len(words) <= SHINGLE and about < (1 if item else 2)) or (POINTING - (WEAK if item and about > 2 else set())) & {*words}
                    or text[start:end].rstrip().endswith(":") or (ITEM.match(text[end:]) and not item)):
             everywhere |= no
-        if words and no | limited:
+        quotes = list(QUOTED.finditer(text, start, end)) if no | limited else []
+        if quotes and not any(bounds(QUOTED.sub(" ", text[start:end]))):  # 'Add "Keep it short" and "Never push"': each quote is a rule
+            for quote in quotes:
+                inside, found = [i for i in range(first, last) if quote.start() < placed[i][1] < quote.end()], set().union(*bounds(quote[0][1:-1]))
+                if inside and found:
+                    sentences.append([inside[0], inside[-1], sorted(found)])
+        elif words and no | limited:
             sentences.append([first, last - 1, sorted(no | limited)])
         asks = asks or "?" in limited
         start, first = end, last
