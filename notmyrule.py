@@ -357,7 +357,10 @@ def canonical(path, base=None):
         text = drive + rest.split(":", 1)[0].rstrip(". ")
     if not os.path.isabs(text):
         text = os.path.join(str(base or os.getcwd()), text)
-    real = usual(os.path.realpath(text))
+    try:
+        real = usual(os.path.realpath(text))
+    except OSError:  # Python 3.9 on Windows, for a server that is not there
+        real = usual(os.path.abspath(text))
     return os.path.normcase(spelled_on_disk(real) if sys.platform == "darwin" else real)
 
 
