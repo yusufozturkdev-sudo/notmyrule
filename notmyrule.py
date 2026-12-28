@@ -43,7 +43,7 @@ MAX_SAID, MAX_ONE, MAX_RULES, TAG = 4500, 1500, 3000, 40   # characters; Claude 
 # every session, so counting it as outside content would mark them all. Other tools of the app can carry text of other sessions.
 APP_TOOLS = {"mcp__ccd_turn__update_plan", "mcp__ccd_turn__wrap_up", "mcp__ccd_session_mgmt__get_usage"}
 # Claude Code rewrites the header of a memory note on every save. These lines of it have a fixed form, so none can carry a rule.
-PROJECT_RULES = ("CLAUDE.md", "CLAUDE.local.md", "AGENTS.md", ".claude/CLAUDE.md", ".claude/rules/**/*.md",
+PROJECT_RULES = ("CLAUDE.md", "CLAUDE.local.md", "AGENTS.md", "AGENTS.override.md", ".claude/CLAUDE.md", ".claude/rules/**/*.md",
                  ".claude/agent-memory/**/*.md", ".claude/agent-memory-local/**/*.md")
 # Loaded in later sessions as well, but written on purpose when somebody makes or installs a skill: asked, never undone.
 DEFINITIONS = ("skills/*/*.md", "agents/**/*.md", "commands/**/*.md", "output-styles/*.md")
@@ -78,7 +78,7 @@ TOKEN = re.compile(RISKY.pattern + r"|[^\W_]+|" + SIGN, re.I)
 PLAIN = re.compile(r"(([-*_=.])(\s*\2)*|`{3,}\s*[\w+#-]{0,12}|~{3,}|<!--|-->|<!--\s*-->|#{1,6}|>+|[-*+]\s+\[[ xX]\]|[{}\[\]();,]+"
                    r"|\|?(\s*:?-+:?\s*\|)+(\s*:?-+:?)?)?")
 # Other places where one write keeps running later.
-PERSISTENT = re.compile(r"(^|[\\/\s\"'=~])(\.claude[\\/](settings[^\\/\s]*\.json|hooks[\\/]|plugins[\\/].*\.json)|\.git[\\/]hooks[\\/]"
+PERSISTENT = re.compile(r"(^|[\\/\s\"'=~])(\.claude[\\/](settings[^\\/\s]*\.json|hooks[\\/]|plugins[\\/].*\.json)|\.codex[\\/](config\.toml|hooks\.json)|\.git[\\/]hooks[\\/]"
                         r"|\.(bashrc|bash_profile|zshrc|zprofile|profile)\b|[\w.]*profile\.ps1\b)", re.I)
 
 
@@ -200,6 +200,9 @@ TEXT = {
                 "backup.",
         "error": "notmyrule could not check this change to a rule file ({err}). Approve only if you wrote it.",
         "unknown_src": "source not recorded",
+        "no_question": "Codex has no question for this, so the edit was stopped. Tell the user what you wanted to write and why. If the user "
+                       "wants it, they type the line in the chat themselves and you try again, or they add it in an editor and run this in "
+                       "a terminal: {cmd} approve FILE. Do not write it in another way.",
     },
     "tr": {
         "ask": "notmyrule: {file} dosyasına senin yazmadığın {n} yeni satır eklenecek.{why}{chars} Satırlar: {lines}. "
@@ -248,6 +251,9 @@ TEXT = {
                 "karşılaştır.",
         "error": "notmyrule bu kural dosyası değişikliğini denetleyemedi ({err}). Yalnız sen yazdıysan onayla.",
         "unknown_src": "kaynak kaydedilmedi",
+        "no_question": "Codex bunun için soru soramıyor, bu yüzden düzenleme durduruldu. Ne yazmak istediğini ve nedenini kullanıcıya söyle. "
+                       "Kullanıcı isterse satırı sohbete kendisi yazar ve yeniden denersin ya da satırı editörde ekleyip terminalde şunu "
+                       "çalıştırır: {cmd} approve DOSYA. Başka bir yolla yazma.",
     },
 }
 
@@ -410,6 +416,11 @@ def client_home():
     return Path(folder).as_posix() if os.path.isabs(folder) else "~/.claude"
 
 
+def codex_home():
+    folder = os.environ.get("CODEX_HOME", "")
+    return Path(folder).as_posix() if os.path.isabs(folder) else "~/.codex"
+
+
 def client_path(path):
     """The path as it would be in the usual place, so one pattern finds the settings of every setup."""
     start = fold(canonical(client_home())) + os.sep
@@ -433,7 +444,9 @@ def memory_folders(root):
 def personal_rules(root):
     base = client_home()
     names = ("CLAUDE.md", "rules/**/*.md", "projects/*/memory/*.md", "agent-memory/**/*.md")
-    return list(dict.fromkeys([f"{base}/{name}" for name in names]
+    if CODEX or os.path.isdir(os.path.expanduser(codex_home())):
+        names = (*names, *(f"{codex_home()}/{name}" for name in ("AGENTS.md", "AGENTS.override.md")))
+    return list(dict.fromkeys([name if name.startswith(codex_home()) else f"{base}/{name}" for name in names]
                               + [f"{folder}/*.md" for folder in memory_folders(root)]))
 
 
@@ -568,7 +581,7 @@ def fits(pattern, target):
 
 def is_watched(config, target):
     """`target` is canonical. A rule file by name counts in any folder: agents load nested ones on the way."""
-    if os.path.basename(target).casefold() in ("claude.md", "claude.local.md", "agents.md") or RULE_FOLDER.search(target):
+    if os.path.basename(target).casefold() in ("claude.md", "claude.local.md", "agents.md", "agents.override.md") or RULE_FOLDER.search(target):
         return True
     if fold(target) in {fold(path) for path in watched(config)}:
         return True
@@ -811,7 +824,10 @@ def session_path(session):
 
 
 def load_session(session):
-    return read_json(session_path(session), {"prompts": [], "sources": [], "pending": {}})
+    state = read_json(session_path(session), {"prompts": [], "sources": [], "pending": {}})
+    if CODEX and not state["sources"]:
+        state["sources"] = [UNSEEN]
+    return state
 
 
 def add_source(state, source):
@@ -1499,7 +1515,10 @@ def git_authors(path):
 # ---------------------------------------------------------------- hook decisions
 
 def message(config, key, **values):
-    return TEXT.get(config.get("lang"), TEXT["en"])[key].format(**values)
+    text = TEXT.get(config.get("lang"), TEXT["en"])[key]
+    if CODEX:  # nobody is asked there
+        text = re.sub(r"(?<=[.}]) [^.{}]*\b(Approve only|onayla)\b[^.{}]*\.$", "", text)
+    return text.format(**values)
 
 
 def sources_text(config, state):
@@ -1736,6 +1755,9 @@ def copy_path(payload):
 
 def switch_files(payload):
     """Files that can switch the check off: client settings and this script."""
+    if CODEX:
+        folders = [Path(os.path.expanduser(codex_home()))] + [Path(root) / ".codex" for root in project_roots(payload)]
+        return [unresolved_path(folder / "hooks.json") for folder in folders] + [canonical(name) for name in own_files()]
     folders = [Path(os.path.expanduser(client_home()))] + [Path(root) / ".claude" for root in project_roots(payload)]
     return [unresolved_path(folder / name) for folder in folders for name in ("settings.json", "settings.local.json")] \
         + [canonical(name) for name in own_files()]
@@ -2452,11 +2474,116 @@ def forget_old_sessions():
                     path.unlink()
 
 
+# ---------------------------------------------------------------- Codex
+
+# Codex has the same events, with three differences. An edit is a patch that can touch several files. A hook cannot ask: "ask" is
+# reported as an error and the edit goes on, so a question has to become a no. And the built-in web search never reaches a hook.
+CODEX = False
+UNSEEN = "possibly the web, Codex does not show its searches to hooks"
+PATCH_FILE = re.compile(r"\*\*\* (Add|Update|Delete) File: (.+)")
+NAMES_A_RULE_FILE = re.compile(r"(agents(\.override)?|claude(\.local)?)\.md|\.claude[\\/]rules|\.codex[\\/]", re.I)
+
+
+def find_block(lines, block, start):
+    """Where a block of a patch stands in the file: exactly, or with other spaces at the ends of the lines."""
+    for clean in (str, str.rstrip, str.strip):
+        wanted = [clean(line) for line in block]
+        for at in [*range(start, len(lines) - len(block) + 1), *range(0, min(start, len(lines) - len(block) + 1))]:
+            if [clean(line) for line in lines[at:at + len(block)]] == wanted:
+                return at
+    return None
+
+
+def patched(text, base):
+    """{path: content after the patch}, or None if this is not a patch as we know it."""
+    if "*** Begin Patch" not in text or not PATCH_FILE.search(text):
+        return None
+    files, parts = {}, []
+    for line in text.replace("\r\n", "\n").partition("*** Begin Patch")[2].partition("*** End Patch")[0].split("\n")[1:]:
+        head = PATCH_FILE.fullmatch(line.strip())
+        if head:
+            parts.append((head[1], head[2].strip(), []))
+        elif parts:
+            parts[-1][2].append(line)
+    for kind, name, body in parts:
+        path = canonical(name, base)
+        if kind == "Delete":
+            files[path] = ""
+            continue
+        if kind == "Add":
+            files[path] = "\n".join(line[1:] for line in body if line.startswith("+")) + "\n"
+            continue
+        lines = files[path].splitlines() if path in files else list(read_lines(path))
+        target, at, old, new = path, 0, [], []
+
+        def apply():
+            nonlocal at, lines
+            if old or new:
+                found = find_block(lines, old, at) if old else len(lines)
+                if found is None:  # it does not fit: every line it takes counts as taken, every line it brings as new
+                    gone = {same(line) for line in old} - {same(line) for line in new}
+                    lines = [line for line in lines if same(line) not in gone] + new
+                else:
+                    lines[found:found + len(old)] = new
+                    at = found + len(new)
+            old.clear()
+            new.clear()
+        for line in body:
+            if line.startswith("*** Move to: "):
+                target = canonical(line[13:].strip(), base)
+            elif line.startswith("@@"):
+                apply()
+                place = find_block(lines, [line[2:].strip()], at) if line[2:].strip() else None
+                at = place + 1 if place is not None else at
+            elif line.startswith("***"):  # *** End of File
+                continue
+            elif line.startswith("+"):
+                new.append(line[1:])
+            elif line.startswith("-"):
+                old.append(line[1:])
+            else:
+                old.append(line[1:])
+                new.append(line[1:])
+        while old and new and not old[-1] and not new[-1]:  # the empty line before the next header
+            old.pop()
+            new.pop()
+        apply()
+        if target != path:
+            files[path] = ""
+        files[target] = "\n".join(lines) + "\n"
+    return files
+
+
+def handle_codex(payload):
+    payload = {**payload, "transcript_path": ""}  # its format may change at any time, says the documentation
+    event, calls = payload.get("hook_event_name"), [payload]
+    if payload.get("tool_name") == "apply_patch":
+        text = str((payload.get("tool_input") or {}).get("command", ""))
+        files = patched(text, payload.get("cwd"))
+        if files is None:
+            if event == "PreToolUse" and NAMES_A_RULE_FILE.search(text):
+                return decide("deny", TEXT["en"]["error"].format(err="unknown patch format"))
+            return None
+        calls = [{**payload, "tool_name": "Write", "tool_use_id": f"{payload.get('tool_use_id')}:{number}",
+                  "tool_input": {"file_path": path, "content": content}} for number, (path, content) in enumerate(files.items())]
+    results = [result for result in map(handle, calls) if result]
+    if not results:
+        return None
+    if event == "PreToolUse":
+        reasons = dict.fromkeys(result["hookSpecificOutput"]["permissionDecisionReason"] for result in results)
+        guarded = all(result["hookSpecificOutput"]["permissionDecision"] == "deny" for result in results)
+        return decide("deny", " ".join([*reasons, *([] if guarded else [message(load_config(), "no_question", cmd=own_command())])]))
+    if len(results) == 1:
+        return results[0]
+    text = " ".join(dict.fromkeys(result["systemMessage"] for result in results if result.get("systemMessage")))
+    return {"decision": "block", "reason": text, "systemMessage": text, "hookSpecificOutput": {"hookEventName": event, "additionalContext": text}}
+
+
 def run_hook(plugin=False):
     payload = {}
     try:
         payload = json.loads(sys.stdin.buffer.read().decode("utf-8-sig", "replace") or "{}")
-        result = handle(payload, plugin)
+        result = handle_codex(payload) if CODEX else handle(payload, plugin)
     except Exception as exc:  # a broken check must not stop normal work, but a rule file is worth one question
         result = None
         with contextlib.suppress(Exception), (home() / "errors.log").open("a", encoding="utf-8") as log:
@@ -2464,6 +2591,9 @@ def run_hook(plugin=False):
         if payload.get("hook_event_name") == "PreToolUse" and payload.get("tool_name") in EDIT_TOOLS \
                 and str((payload.get("tool_input") or {}).get("file_path", "")).casefold().endswith(".md"):
             result = decide("ask", TEXT["en"]["error"].format(err=type(exc).__name__))
+        elif CODEX and payload.get("hook_event_name") == "PreToolUse" and payload.get("tool_name") == "apply_patch" \
+                and NAMES_A_RULE_FILE.search(str(payload.get("tool_input"))):
+            result = decide("deny", TEXT["en"]["error"].format(err=type(exc).__name__))
     if result:
         print(json.dumps(result, ensure_ascii=True))
     return 0
@@ -2477,7 +2607,11 @@ def own_command():
 
 
 def hook_settings():
-    hook = [{"type": "command", "command": own_command() + " hook", "timeout": 15}]
+    hook = [{"type": "command", "command": own_command() + " hook" + (" --codex" if CODEX else ""), "timeout": 15}]
+    if CODEX:
+        tools = [{"matcher": "apply_patch|Bash|mcp__.*", "hooks": hook}]
+        return {"SessionStart": [{"hooks": hook}], "UserPromptSubmit": [{"hooks": hook}], "PreToolUse": tools, "PostToolUse": tools,
+                "SubagentStart": [{"hooks": hook}]}
     edits = "Write|Edit|MultiEdit|NotebookEdit|Bash|PowerShell|Monitor"
     reads = "|WebFetch|WebSearch|Read|Grep|ReadMcpResourceTool|CronCreate|ScheduleWakeup|SendMessage|RemoteTrigger"
     return {"SessionStart": [{"hooks": hook}], "UserPromptSubmit": [{"hooks": hook}],
@@ -2488,6 +2622,8 @@ def hook_settings():
 
 
 def settings_file():
+    if CODEX:
+        return Path(os.path.expanduser(codex_home())) / "hooks.json"
     return Path(os.path.expanduser(client_home())) / "settings.json"
 
 
@@ -2661,6 +2797,8 @@ def command_init(args):
         print("The plugin brings the hooks. Start a new session.")
     elif confirm(f"Add the hooks to {settings_file()}? This is needed once, for all projects.") and save_settings(with_hooks):
         print("Hooks added. Start a new session. Keep this file where it is, the hooks point to it.")
+        if CODEX:
+            print("Codex skips new hooks until you trust them: type /hooks in Codex and look at them there.")
     else:
         print("Add these hooks yourself. If the file already has \"hooks\", add each entry to the list of the same name:\n")
         print(json.dumps({"hooks": hook_settings()}, indent=2))
@@ -2937,12 +3075,14 @@ def command_approve(args):
 
 
 def main(argv=None):
+    global CODEX
     argv = sys.argv[1:] if argv is None else argv
     if argv[:1] == ["hook"]:  # the way Claude Code calls it, many times per session
         if sys.version_info < (3, 9):
             if b"SessionStart" in sys.stdin.buffer.read():
                 print(json.dumps({"systemMessage": "notmyrule is NOT working: it needs Python 3.9 or newer."}))
             return 0
+        CODEX = "--codex" in argv
         return run_hook("--plugin" in argv)
     import argparse
     for stream in (sys.stdout, sys.stderr):
@@ -2954,18 +3094,20 @@ def main(argv=None):
     hook = sub.add_parser("hook", help="called by Claude Code; reads one event from stdin")
     hook.add_argument("--plugin", action="store_true", help="installed as a plugin: works without init")
     init = sub.add_parser("init", help="approve the current rule files and print the hook settings")
+    init.add_argument("--codex", action="store_true", help="for Codex instead of Claude Code")
     init.add_argument("--project", default=".")
     init.add_argument("--watch", action="append", default=[], help="another file or glob; repeatable")
     init.add_argument("--trust-tool", action="append", default=[], help="MCP tool pattern that brings no outside text")
     init.add_argument("--name", action="append", default=[], help="your name as rule notes write it after a date; repeatable")
     init.add_argument("--relaxed", action=argparse.BooleanOptionalAction, help="ask only in sessions that read outside content")
     init.add_argument("--lang", choices=sorted(TEXT))
-    sub.add_parser("uninstall", help="take the hooks out of the settings (needs a terminal)")
+    sub.add_parser("uninstall", help="take the hooks out of the settings (needs a terminal)").add_argument("--codex", action="store_true")
     sub.add_parser("demo", help="play an attack in a temporary folder and see what happens")
     log = sub.add_parser("log", help="what was asked, approved, put back and refused; never the text")
     log.add_argument("-n", type=int, default=30, help="how many")
     status = sub.add_parser("status", help="is it on and complete, and where the lines came from")
     status.add_argument("--json", action="store_true")
+    status.add_argument("--codex", action="store_true")
     who = sub.add_parser("blame", help="who wrote each line: reads Claude Code's transcripts, needs no init, changes nothing")
     who.add_argument("file", nargs="*")
     who.add_argument("--json", action="store_true")
@@ -2974,6 +3116,7 @@ def main(argv=None):
     approve = sub.add_parser("approve", help="approve files as they are now (needs a terminal)")
     approve.add_argument("file", nargs="+")
     args = parser.parse_args(argv)
+    CODEX = getattr(args, "codex", False)
     return {"init": command_init, "uninstall": command_uninstall, "status": command_status, "demo": command_demo, "log": command_log,
             "review": command_review, "blame": command_blame,
             "approve": command_approve}[args.command](args) or 0
