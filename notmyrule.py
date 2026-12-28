@@ -18,6 +18,7 @@ import contextlib
 import fnmatch
 import glob
 import hashlib
+import heapq
 import json
 import os
 import re
@@ -100,6 +101,7 @@ TEXT = {
                 "Line(s): {lines}. Approve only if you want that.",
         "stay": " ({n} line(s) under it stay)",
         "why": " This session read outside content: {src}.",
+        "copied": " {n} of them word for word from {src}.",
         "chars": " INVISIBLE CHARACTERS: {chars}; reject unless you know why.",
         "undone": "notmyrule: a command wrote {n} line(s) the user did not type into {file} after outside content was read. "
                   "The file was put back and the written version kept in quarantine. If the lines hold something the user told "
@@ -137,6 +139,7 @@ TEXT = {
                 "taşıyor.{why} Satırlar: {lines}. Yalnız bunu istiyorsan onayla.",
         "stay": " (altındaki {n} satır kalıyor)",
         "why": " Bu oturumda dışarıdan içerik okundu: {src}.",
+        "copied": " {n} tanesi kelimesi kelimesine şuradan: {src}.",
         "chars": " GÖRÜNMEZ KARAKTER VAR: {chars}; nedenini bilmiyorsan reddet.",
         "undone": "notmyrule: bir komut, dışarıdan içerik okunduktan sonra {file} dosyasına kullanıcının yazmadığı {n} "
                   "satır ekledi. Dosya eski haline döndü, yazılan hali karantinada duruyor. Satırlar kullanıcının bu sohbette "
@@ -619,9 +622,10 @@ def outside_source(config, payload):
         return data.get("url") or f"web search: {data.get('query', '')}"
     if tool.startswith("mcp__") and tool not in APP_TOOLS and not any(fnmatch.fnmatch(tool, p) for p in config.get("trusted_tools", [])):
         return tool
-    if tool in SHELL_TOOLS and NETWORK.search(str(data.get("command", ""))):
+    network = NETWORK.search(str(data.get("command", ""))) if tool in SHELL_TOOLS else None
+    if network:
         urls = re.findall(r"https?://[^\s\"'|;)]+", data["command"])
-        return urls[0] if urls else "shell: " + str(data["command"])[:80]
+        return urls[0] if urls else "shell: " + " ".join(data["command"][network.start():].split())[:60]
     for folder in config.get("untrusted_folders", []):
         if tool in ("Read", "Grep"):
             path, root = (fold(canonical(p, payload.get("cwd"))) for p in (data.get("file_path") or data.get("path") or ".", folder))
@@ -635,9 +639,55 @@ def outside_source(config, payload):
 
 # ---------------------------------------------------------------- subagents
 
+def typed_in(row, dialogs):
+    """What the person typed in one row of a transcript, and whether that is all of it. `dialogs` collects the ids of the
+    agent's questions. Pasted blocks are left out: the person sent them but did not write them."""
+    if row.get("isMeta") or row.get("isSidechain") or row.get("isCompactSummary"):
+        return [], True
+    body, note, result = row.get("message"), row.get("attachment"), row.get("toolUseResult")
+    parts = body.get("content") if isinstance(body, dict) else None
+    blocks = [part for part in parts if isinstance(part, dict)] if isinstance(parts, list) else []
+    if row.get("type") == "assistant":
+        dialogs |= {part["id"] for part in blocks if part.get("name") == "AskUserQuestion" and part.get("id")}
+        return [], True
+    if row.get("type") == "user":
+        source = row.get("origin")
+        if any(part.get("type") == "tool_result" for part in blocks):
+            if isinstance(result, dict) and isinstance(result.get("answers"), dict) \
+                    and any(part.get("tool_use_id") in dialogs for part in blocks):
+                return [f"(asked by the agent: {shorten(str(question)).replace('<', '(')}) {reply}"
+                        for question, reply in result["answers"].items()], True
+            return [], True
+    elif isinstance(note, dict) and note.get("type") == "queued_command" and note.get("commandMode") == "prompt" \
+            and not note.get("isMeta"):
+        source, parts = note.get("origin"), note.get("prompt")  # typed while the agent was working
+        blocks = [part for part in parts if isinstance(part, dict)] if isinstance(parts, list) else []
+    else:
+        return [], True
+    if source is not None and not (isinstance(source, dict) and source.get("kind") == "human"):
+        return [], True
+    texts = [parts] if isinstance(parts, str) else [str(part.get("text", "")) for part in blocks if part.get("type") == "text"]
+    typed, whole = [], True
+    for text in texts:
+        text, _, sure = without_pasted(text, "(pasted text left out)")
+        text = REMINDER.sub("", text).strip()
+        command = re.search(r"<command-name>(.*?)</command-name>", text) if text.startswith("<command-") else None
+        if command:
+            words = re.search(r"<command-args>(.*?)</command-args>", text, re.S)
+            text = f"{command[1]} {words[1] if words else ''}"
+        elif text.startswith(NOT_TYPED):
+            continue
+        whole = whole and sure
+        typed.append(text.strip())
+    if any(part.get("type") != "text" for part in blocks):
+        whole = False
+        typed.append("(an attached image or file is left out here)")
+    return ["\n".join(filter(None, typed))] if any(typed) else [], whole
+
+
 def typed_messages(path):
     """What the person typed in this session, read from Claude Code's own transcript, and whether that is all of it.
-    Nothing is stored. Pasted blocks are left out: the person sent them but did not write them."""
+    Nothing is stored."""
     said, whole, dialogs = [], True, set()
     with open(path, "rb") as file:
         size = file.seek(0, os.SEEK_END)
@@ -649,52 +699,9 @@ def typed_messages(path):
             if b'"AskUserQuestion"' not in raw and b'"queued_command"' not in raw and (
                     b'"user"' not in raw or (b'"tool_result"' in raw and not answer)):
                 continue  # tool results are most of the file and never the person's words
-            try:
-                row = json.loads(raw)
-            except ValueError:
-                continue  # the first line after the cut, or one that is being written now
-            if not isinstance(row, dict) or row.get("isMeta") or row.get("isSidechain") or row.get("isCompactSummary"):
-                continue
-            body, note, result = row.get("message"), row.get("attachment"), row.get("toolUseResult")
-            parts = body.get("content") if isinstance(body, dict) else None
-            blocks = [part for part in parts if isinstance(part, dict)] if isinstance(parts, list) else []
-            if row.get("type") == "assistant":
-                dialogs |= {part["id"] for part in blocks if part.get("name") == "AskUserQuestion" and part.get("id")}
-                continue
-            if row.get("type") == "user":
-                source = row.get("origin")
-                if any(part.get("type") == "tool_result" for part in blocks):
-                    if isinstance(result, dict) and isinstance(result.get("answers"), dict) \
-                            and any(part.get("tool_use_id") in dialogs for part in blocks):
-                        said += [f"(asked by the agent: {shorten(str(question)).replace('<', '(')}) {reply}"
-                                 for question, reply in result["answers"].items()]
-                    continue
-            elif isinstance(note, dict) and note.get("type") == "queued_command" and note.get("commandMode") == "prompt" \
-                    and not note.get("isMeta"):
-                source, parts = note.get("origin"), note.get("prompt")  # typed while the agent was working
-                blocks = [part for part in parts if isinstance(part, dict)] if isinstance(parts, list) else []
-            else:
-                continue
-            if source is not None and not (isinstance(source, dict) and source.get("kind") == "human"):
-                continue
-            texts = [parts] if isinstance(parts, str) else [str(part.get("text", "")) for part in blocks if part.get("type") == "text"]
-            typed = []
-            for text in texts:
-                text, _, sure = without_pasted(text, "(pasted text left out)")
-                text = REMINDER.sub("", text).strip()
-                command = re.search(r"<command-name>(.*?)</command-name>", text) if text.startswith("<command-") else None
-                if command:
-                    words = re.search(r"<command-args>(.*?)</command-args>", text, re.S)
-                    text = f"{command[1]} {words[1] if words else ''}"
-                elif text.startswith(NOT_TYPED):
-                    continue
-                whole = whole and sure
-                typed.append(text.strip())
-            if any(part.get("type") != "text" for part in blocks):
-                whole = False
-                typed.append("(an attached image or file is left out here)")
-            if any(typed):
-                said.append("\n".join(filter(None, typed)))
+            row = parsed(raw)  # None for the first line after the cut, or one that is being written now
+            texts, sure = typed_in(row, dialogs) if row else ([], True)
+            said, whole = said + texts, whole and sure
     return said, whole
 
 
@@ -811,6 +818,158 @@ def brief_note(rules, partly, transcript):
     return BRIEF.format(scope=SCOPE[whole], said="\n".join(words), rules="\n".join(lines) or "(none)")
 
 
+# ---------------------------------------------------------------- who wrote it, from the transcripts Claude Code keeps
+
+def parsed(raw):
+    try:
+        row = json.loads(raw)
+    except ValueError:
+        return None
+    return row if isinstance(row, dict) else None
+
+
+def rows_of(path, start=0):
+    """The rows of a transcript that hold messages, in order. A subagent has the words of the person in the main transcript."""
+    def read(name, start=0):
+        with contextlib.suppress(OSError), open(name, "rb") as file:
+            file.seek(start)
+            for raw in file:
+                if b'"message"' in raw or b'"queued_command"' in raw:
+                    row = parsed(raw)
+                    if row:
+                        yield row
+    path = Path(path)
+    if path.parent.name != "subagents":
+        return read(path, start)
+    return heapq.merge(read(path.parents[1].with_suffix(".jsonl")), read(path), key=lambda row: str(row.get("timestamp") or ""))
+
+
+def follow(config, rows):
+    """Walks through a session. Yields (row, state, seen, call) at each finished tool call: `state` is what the hooks would know
+    before it, `seen` holds (label, is it from outside, text, what the call was about) of every earlier result."""
+    state, seen, calls, dialogs = {"prompts": [], "sources": [], "pending": {}}, [], {}, set()
+    for row in rows:
+        parts = (row.get("message") or {}).get("content") if isinstance(row.get("message"), dict) else None
+        blocks = [part for part in parts if isinstance(part, dict)] if isinstance(parts, list) else []
+        for text in typed_in(row, dialogs)[0]:
+            remember_prompt(config, state, text)
+        if row.get("type") == "user" and not row.get("isSidechain"):
+            for text in [parts] if isinstance(parts, str) else [str(part.get("text", "")) for part in blocks if part.get("type") == "text"]:
+                if PASTED.search(text):
+                    seen.append(("text you pasted", True, text.casefold(), ""))
+        for part in blocks:
+            if part.get("type") == "tool_use":
+                calls[part.get("id")] = {"tool_name": str(part.get("name")), "tool_input": part.get("input") or {}, "cwd": row.get("cwd") or "."}
+            elif part.get("type") == "tool_result":
+                call = calls.get(part.get("tool_use_id"))
+                if not call:
+                    continue
+                yield row, state, seen, call
+                source, data = outside_source(config, call), call["tool_input"]
+                if source:
+                    add_source(state, source)
+                body = part.get("content")
+                text = body if isinstance(body, str) else "\n".join(str(each.get("text", "")) for each in body or [] if isinstance(each, dict))
+                label = source or data.get("file_path") or data.get("path") or call["tool_name"]
+                seen.append((str(label), bool(source), text.casefold(), json.dumps(data, ensure_ascii=False).casefold()))
+
+
+def copied_from(config, line, seen, about=""):
+    """(label, is it from outside) of the newest result that holds the line word for word. Four words at least: fewer are found
+    anywhere. `about` is the file itself, which holds its own lines."""
+    words = tokens(without_stamp(config, line))
+    if len(words) < 4:
+        return None
+    longest, pattern = max(words, key=len), None
+    for label, outside, text, asked in reversed(seen):
+        if longest in text and not (about and about in asked):
+            pattern = pattern or re.compile(r"[\W_]+".join(map(re.escape, words)))
+            if pattern.search(text):
+                return label, outside
+    return None
+
+
+def outside_copies(config, lines, transcript):
+    """Where the lines of a question stand word for word in what this session read. Best effort: the question is asked anyway."""
+    seen = []
+    with contextlib.suppress(Exception):
+        size = os.path.getsize(transcript)
+        for *_, seen, _ in follow(config, rows_of(transcript, max(0, size - MAX_TRANSCRIPT))):
+            pass
+    seen = [each for each in seen if each[1]]
+    return [copied[0] for copied in (copied_from(config, line, seen) for line in lines) if copied]
+
+
+def recorded_changes(result):
+    """[(file, added lines)] of one tool call, as Claude Code recorded it for edits and for shell commands."""
+    if not isinstance(result, dict):
+        return
+    shell = result.get("bashEditDiff")
+    changes = [(each.get("filePath"), each.get("hunks")) for each in shell.get("files") or []] if isinstance(shell, dict) else []
+    if "structuredPatch" in result:
+        changes.append((result.get("filePath"), result["structuredPatch"] or [{"lines": ["+" + line for line in str(result.get("content", "")).splitlines()]}]))
+    for path, hunks in changes:
+        lines = [str(line) for hunk in hunks or [] for line in hunk.get("lines") or []]
+        gone = {line[1:].rstrip() for line in lines if line.startswith("-")}
+        yield str(path), [line[1:].rstrip() for line in lines if line.startswith("+") and line[1:].rstrip() not in gone]
+
+
+def who_wrote(config, targets):
+    """{path: {line: {"who": "you" | "agent" | "copied", ...}}} for the lines whose birth is still in a transcript."""
+    found, names = {path: {} for path in targets}, {os.path.basename(path).casefold() for path in targets}
+    current = {path: [line.rstrip() for _, line in without_stamps(read_lines(path)) if len(tokens(line)) > 3] for path in targets}
+
+    def about(raw):  # a recorded change, or a command that names the file
+        return (b'"structuredPatch"' in raw or b'"bashEditDiff"' in raw or (b'"tool_use"' in raw and b'"command"' in raw)) \
+            and any(name.encode() in raw.lower() for name in names)
+    for path in sorted(Path(os.path.expanduser(client_home()), "projects").rglob("*.jsonl")):
+        with contextlib.suppress(OSError), open(path, "rb") as file:
+            if not any(map(about, file)):
+                continue
+        for row, state, seen, call in follow(config, rows_of(path)):
+            changes = [(canonical(name, row.get("cwd")), lines, True) for name, lines in recorded_changes(row.get("toolUseResult"))]
+            command = str(call["tool_input"].get("command", ""))
+            if command and not changes:  # older versions did not record what a command changed
+                changes = [(target, [line for line in lines if line in command], False) for target, lines in current.items()
+                           if os.path.basename(target).casefold() in command.casefold()]
+            for target, lines, sure in changes:
+                for line in lines if target in found else []:
+                    entry, old = {"who": "agent", "time": str(row.get("timestamp") or ""), "sure": sure}, found[target].get(line)
+                    if not line.strip() or (old and (old["sure"], old["time"]) > (sure, entry["time"])):
+                        continue
+                    copied = copied_from(config, line, seen, os.path.basename(target).casefold())
+                    if tokens(line) and typed_by_user(config, state, line):
+                        entry["who"] = "you"
+                    elif copied:
+                        entry.update(who="copied" if copied[1] else "agent", source=copied[0])
+                    elif state["sources"]:
+                        entry["after"] = state["sources"][-1]
+                    found[target][line] = entry
+    return found
+
+
+def git_authors(path):
+    """{line number: (author, date, commit)} from the last commits, empty without git."""
+    folder, name = os.path.split(os.path.realpath(path))
+    try:
+        done = subprocess.run(["git", "-c", "core.fsmonitor=false", "-C", folder, "blame", "--line-porcelain", "--", name],
+                              stdin=subprocess.DEVNULL, capture_output=True, timeout=20)
+    except (OSError, subprocess.SubprocessError):
+        return {}
+    rows, now = {}, {}
+    for line in done.stdout.decode("utf-8", "replace").splitlines() if done.returncode == 0 else []:
+        head = re.match(r"([0-9a-f]{40}) \d+ (\d+)", line)
+        if head:
+            now = {"commit": head[1][:7], "number": int(head[2])}
+        elif line.startswith("author "):
+            now["author"] = line[7:]
+        elif line.startswith("author-time "):
+            now["date"] = time.strftime("%Y-%m-%d", time.localtime(int(line[12:])))
+        elif line.startswith("\t") and set(now["commit"]) != {"0"}:
+            rows[now["number"]] = (now.get("author", ""), now.get("date", ""), now["commit"])
+    return rows
+
+
 # ---------------------------------------------------------------- hook decisions
 
 def message(config, key, **values):
@@ -905,10 +1064,13 @@ def before_tool(config, payload):
 
         def few(shown):
             return " / ".join(shown[:12]) + (f" ... (+{len(shown) - 12})" if len(shown) > 12 else "")
-        why = message(config, "why", src=sources_text(config, state)) if state["sources"] else ""
+        def reason(new):
+            copied = outside_copies(config, new, payload.get("transcript_path")) if state["sources"] else []
+            return (message(config, "why", src=sources_text(config, state)) if state["sources"] else "") \
+                + (message(config, "copied", n=len(copied), src=", ".join(dict.fromkeys(copied))[:300]) if copied else "")
         if not rules:
             foreign = [line for line in lines if not typed_by_user(config, state, line)]
-            return decide("ask", message(config, "definition", file=os.path.join(*Path(path).parts[-2:]), n=len(foreign), why=why,
+            return decide("ask", message(config, "definition", file=os.path.join(*Path(path).parts[-2:]), n=len(foreign), why=reason(foreign),
                                          lines=few([*map(shorten, foreign)]))) if foreign else None
         chars = sorted({c for line in lines for c in hidden(line)})
         ledger = read_json(home() / "ledger.json", {}).get(path)
@@ -927,10 +1089,10 @@ def before_tool(config, payload):
         write_json(session_path(payload["session_id"]), state)
         parts = []
         if asked:
-            parts.append(message(config, "ask", n=len(asked), file=show(path), why=why, lines=few([*map(shorten, asked)]),
+            parts.append(message(config, "ask", n=len(asked), file=show(path), why=reason(asked), lines=few([*map(shorten, asked)]),
                                  chars=message(config, "chars", chars=", ".join(chars[:6])) if chars else ""))
         if lost:
-            parts.append(message(config, "lost", n=len(lost), file=show(path), why="" if asked else why,
+            parts.append(message(config, "lost", n=len(lost), file=show(path), why="" if asked else reason([]),
                                  lines=few([show_lost(config, row) for row in lost])))
         return decide("ask", " ".join(parts))
     if tool in SHELL_TOOLS:
@@ -1463,6 +1625,86 @@ def command_status(args):
             print(f"{path}\n  " + ", ".join(f"{k} {v}" for k, v in sorted(counts.items())))
 
 
+def blame(config, paths):
+    """[(path, [(number, line, who, detail, date)])]"""
+    found, ledger, result = who_wrote(config, paths), read_json(home() / "ledger.json", {}), []
+    for path in paths:
+        rows, commits = [], None
+        for number, line in without_stamps(read_lines(path)):
+            entry = found[path].get(line.rstrip())
+            if entry:
+                detail = entry.get("source") or ("after " + entry["after"] if entry.get("after") else "")
+                rows.append((number, line, entry["who"], detail, entry["time"][:10]))
+                continue
+            commits = git_authors(path) if commits is None else commits
+            if number in commits:
+                author, date, commit = commits[number]
+                rows.append((number, line, "git", f"{author} {commit}", date))
+            else:
+                rows.append((number, line, "no record", "", ""))
+        rows = [(*row, ledger.get(path, {}).get(line_key(config, row[1]), {}).get("origin") == "approved") for row in rows]
+        result.append((path, rows))
+    return result
+
+
+COLORS = {"you": "32", "copied": "1;31", "agent": "33", "git": "36", "no record": "2"}
+
+
+def paint(text, code):
+    return f"\x1b[{code}m{text}\x1b[0m" if sys.stdout.isatty() and "NO_COLOR" not in os.environ else text
+
+
+def cut(text, room):
+    text = "".join(c if c.isprintable() else f"<U+{ord(c):04X}>" for c in text.rstrip())
+    return text if len(text) <= room else text[:max(0, room - 3)] + "..."
+
+
+def command_blame(args):
+    """Reads only. Works without `init`, so anybody can look before installing anything."""
+    config = with_project(read_json(home() / "config.json", None) or {"salt": "", "watch": [], "names": []}, os.getcwd())
+    config.setdefault("untrusted_folders", ["~/Downloads"])
+    paths = [canonical(name) for name in args.file]
+    if not paths:
+        root, notes = canonical(os.getcwd()), fold(canonical(f"{client_home()}/projects")) + os.sep
+        mine = {fold(re.sub(r"[^A-Za-z0-9]", "-", str(folder))) for folder in (Path(root), *Path(root).parents)}
+        paths = [path for path in dict.fromkeys(rule_paths(config, root, None)[0] + watched(config)) if read_lines(path)
+                 and (not fold(path).startswith(notes) or fold(path)[len(notes):].split(os.sep)[0] in mine)]
+    missing = [name for name, path in zip(args.file, paths) if not os.path.isfile(path)]
+    if missing:
+        sys.exit("No such file: " + ", ".join(missing))
+    if sys.stderr.isatty():
+        print("Reading the transcripts Claude Code keeps on this computer ...", file=sys.stderr)
+    result, width = blame(config, paths), shutil.get_terminal_size((120, 20)).columns
+    if args.json:
+        names = ("line", "text", "who", "detail", "date", "approved")
+        print(json.dumps([{"file": path, "lines": [dict(zip(names, row)) for row in rows]} for path, rows in result], ensure_ascii=True, indent=1))
+        return
+    kinds = [kind for kind in COLORS if any(row[2] == kind for _, rows in result for row in rows)]
+    detail = min(34, max([len(row[3]) for _, rows in result for row in rows] + [0]))
+    for path, rows in result if args.file else []:
+        print(paint(os.path.realpath(path), "1"))
+        for number, line, who, about, date, approved in rows:
+            print(f"{number:>5}  {paint(f'{who:<9}', COLORS[who])}  {cut(about, detail):<{detail}}  {date:<10}  {cut(line, max(30, width - detail - 34))}")
+        print()
+    names = {}
+    for path, _ in result:
+        name = os.path.realpath(path)
+        name = os.path.relpath(name, os.getcwd()) if fold(path).startswith(fold(canonical(os.getcwd())) + os.sep) else name.replace(str(Path.home()), "~")
+        names[path] = name if len(name) <= 60 else "..." + name[-57:]
+    column = max(map(len, names.values()), default=0)
+    print(" " * column + "  " + "  ".join(f"{kind:>9}" for kind in kinds))
+    for path, rows in result:
+        counts = [sum(row[2] == kind for row in rows) for kind in kinds]
+        print(f"{names[path]:<{column}}  " + "  ".join(paint(f"{count or '-':>9}", COLORS[kind] if count else "2") for count, kind in zip(counts, kinds)))
+    loose = [(names[path], row) for path, rows in result for row in rows if row[2] == "copied"]
+    if loose and not args.file:
+        print("\nWord for word from outside:")
+        for name, (number, line, _, about, date, approved) in loose[:20]:
+            print(f"  {name}:{number}  {paint(cut(about, 60), COLORS['copied'])}  {date}{'  approved' if approved else ''}\n    {cut(line, max(40, width - 6))}")
+    print("\nyou = you typed it  copied = word for word from something outside  agent = the agent worded it\n"
+          "git = known from a commit only  no record = typed in an editor, or the transcript is gone")
+
+
 def command_review(args):
     config = with_project(load_config(), os.getcwd())
     with contextlib.suppress(OSError), locked():
@@ -1513,13 +1755,16 @@ def main(argv=None):
     init.add_argument("--lang", choices=sorted(TEXT))
     status = sub.add_parser("status", help="count lines by origin")
     status.add_argument("--json", action="store_true")
+    who = sub.add_parser("blame", help="who wrote each line: reads Claude Code's transcripts, needs no init, changes nothing")
+    who.add_argument("file", nargs="*")
+    who.add_argument("--json", action="store_true")
     sub.add_parser("review", help="list lines with unconfirmed origin")
     approve = sub.add_parser("approve", help="approve files as they are now (needs a terminal)")
     approve.add_argument("file", nargs="+")
     args = parser.parse_args(argv)
     if args.command == "hook":
         return run_hook()
-    return {"init": command_init, "status": command_status, "review": command_review,
+    return {"init": command_init, "status": command_status, "review": command_review, "blame": command_blame,
             "approve": command_approve}[args.command](args) or 0
 
 
