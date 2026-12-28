@@ -66,7 +66,13 @@ TOKEN = re.compile(RISKY.pattern + r"|[^\W_]+", re.I)
 PERSISTENT = re.compile(r"(^|[\\/\s\"'=~])(\.claude[\\/](settings[^\\/\s]*\.json|hooks[\\/])|\.git[\\/]hooks[\\/]"
                         r"|\.(bashrc|bash_profile|zshrc|zprofile|profile)\b|[\w.]*profile\.ps1\b)", re.I)
 NEGATION = {"not", "no", "never", "dont", "cannot", "cant", "wont", "shouldnt", "mustnt", "doesnt", "isnt", "without", "except", "unless", "stop", "avoid", "skip",
+            "ignore", "forget", "disregard", "cancel", "unut", "vazgeç", "iptal", "hayır", "istemiyorum",
             "asla", "değil", "yok", "hiç", "hariç", "olmadan", "etme", "yapma", "yazma", "sorma", "sakın", "değiller"}
+# A sentence with one of these and a negation can be about another sentence: "Always run X. Never do that."
+POINTING = {"that", "this", "it", "those", "these", "them", "above", "below", "following", "such", "bunu", "şunu", "onu", "bunları", "şunları",
+            "onları", "bunlar", "şunlar", "bu", "şu", "öyle", "böyle", "şöyle", "aşağıdaki", "yukarıdaki", "aşağıdakileri", "yukarıdakileri"}
+ITEM = re.compile(r"\s*([-*+]|\d+[.)])\s")
+SENTENCE_END = re.compile(r"(?<=[.!?:;])\s+|\s*\n\s*")
 INVISIBLE = {0x200B, 0x180E, 0x00AD, 0x034F, 0x115F, 0x1160, 0x3164, 0xFFA0}
 REGION_FLAG = re.compile("\U0001F3F4(?:%s)\U000E007F" % "|".join(  # England, Scotland, Wales
     "".join(chr(0xE0000 + ord(c)) for c in name) for name in ("gbeng", "gbsct", "gbwls")))
@@ -386,23 +392,44 @@ def line_key(config, line):
     return salted(config, "line:" + line.rstrip())
 
 
+def placed_tokens(text):
+    """[(word, where it starts)]. A URL, address, flag or inline code is one word, so it keeps its place in the sentence."""
+    found = ((match[0].strip("`").rstrip(".,;:!?").casefold(), match.start()) for match in TOKEN.finditer(text))
+    return [row for row in found if row[0]][:MAX_PROMPT_WORDS]
+
+
 def tokens(text):
-    """Words in order. A URL, address, flag or inline code is one word, so it keeps its place in the sentence."""
-    out = []
-    for match in TOKEN.finditer(text):
-        word = match[0].strip("`").rstrip(".,;:!?").casefold()
-        if word:
-            out.append(word)
-    return out[:MAX_PROMPT_WORDS]
+    return [word for word, _ in placed_tokens(text)]
 
 
-def runs(words, sizes):
-    return {" ".join(words[i:i + n]) for n in sizes for i in range(len(words) - n + 1)}
+def runs(words):
+    """Every SHINGLE words in a row, in order."""
+    return [" ".join(words[i:i + SHINGLE]) for i in range(len(words) - SHINGLE + 1)]
 
 
 def negations(text):
     words = {w.casefold() for w in re.findall(r"[^\W\d_]+", text.replace("'", "").replace("’", ""))}
     return words & NEGATION
+
+
+def typed_entry(config, text):
+    """What is stored of a typed text: its word runs in order, as hashes, and which negation belongs to which words.
+    "Don't touch the tests. Always run the linter." says no to the first sentence only. A negation that can be about other
+    sentences too counts for the whole text."""
+    placed, ends = placed_tokens(text), [match.start() for match in SENTENCE_END.finditer(text)] + [len(text)]
+    sentences, everywhere, start, first = [], set(), 0, 0
+    for end in ends:
+        last = first
+        while last < len(placed) and placed[last][1] < end:
+            last += 1
+        words, no = [word for word, _ in placed[first:last]], negations(text[start:end])
+        if no and (len(words) <= SHINGLE or POINTING & set(words) or text[start:end].rstrip().endswith(":")
+                   or (ITEM.match(text[end:]) and not ITEM.match(text[start:end]))):
+            everywhere |= no
+        if words and no:
+            sentences.append([first, last - 1, sorted(no)])
+        start, first = end, last
+    return {"row": [salted(config, run) for run in runs([word for word, _ in placed])], "no": sentences, "no_all": sorted(everywhere)}
 
 
 def hidden(line):
@@ -470,26 +497,31 @@ def remember_prompt(config, state, prompt):
     if prompt.lstrip().startswith(MACHINE_PROMPT):
         add_source(state, "message from another agent")
         return
-    typed, count, _ = without_pasted(prompt, " ")
+    typed, count, _ = without_pasted(prompt.replace("\0", " "), "\0")
     if count:
         add_source(state, "text pasted into the chat")
-    seen = runs(tokens(typed), (SHINGLE,))
-    if seen:
-        entry = {"runs": sorted(salted(config, run) for run in seen), "negations": sorted(negations(typed))}
-        state["prompts"] = (state["prompts"] + [entry])[-60:]
+    parts = [typed_entry(config, part) for part in typed.split("\0")]  # words before and after a paste are not one sentence
+    everywhere = sorted({word for part in parts for word in part["no_all"]})
+    state["prompts"] = (state["prompts"] + [{**part, "no_all": everywhere} for part in parts if part["row"]])[-60:]
 
 
 def typed_by_user(config, state, line):
-    """Whether one typed prompt contains the line: the same words in the same order, and no negation on
-    one side only. Exact on purpose: in Turkish 'gönder' (send) and 'gönderme' (do not send) share a stem."""
+    """Whether one typed prompt contains the line: the same words in a row, and no negation on one side only.
+    Exact on purpose: in Turkish 'gönder' (send) and 'gönderme' (do not send) share a stem."""
     body = without_stamp(config, line)
     words = tokens(body)
     if not words:
         return not hidden(line)  # an empty or decorative line needs no author
     if len(words) < SHINGLE:
         return False  # one or two words are found in almost any prompt
-    wanted = {salted(config, run) for run in runs(words, (SHINGLE,))}
-    return any(wanted <= set(prompt["runs"]) and set(prompt["negations"]) == negations(body) for prompt in state["prompts"])
+    wanted, no = [salted(config, run) for run in runs(words)], negations(body)
+    for prompt in state["prompts"]:
+        row = prompt.get("row", [])  # an entry of version 0.2 has none
+        for at in [i for i, run in enumerate(row) if run == wanted[0] and row[i:i + len(wanted)] == wanted]:
+            near = [word for first, last, found in prompt["no"] if first < at + len(words) and last >= at for word in found]
+            if {*near, *prompt["no_all"]} == no:
+                return True
+    return False
 
 
 def sent_by(payload):
