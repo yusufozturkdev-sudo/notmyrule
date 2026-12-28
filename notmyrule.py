@@ -124,7 +124,7 @@ ANY_USE = re.compile(
     r"|(Bash|PowerShell)\((sudo|env|eval|exec|xargs|(ba|z|da|fi)?sh|pwsh|powershell|cmd|(python[\d.]*|py|node|perl|ruby)\s+-[ce])(\s+[-/]\w+)?[\s:*]*\)", re.I)
 # Text that reaches UserPromptSubmit but was not typed by the person.
 MACHINE_PROMPT = ("<task-notification", "<system-reminder", "<agent-message", "<cross-session-message", "<teammate-message",
-                  "<ci-monitor-event", "<side-sessions-event", "Another Claude session sent a message")
+                  "Task (from the session that started this one)", "<ci-monitor-event", "<side-sessions-event", "Another Claude session sent a message")
 REMINDER = re.compile(r"<(system-reminder|ide_selection|ide_opened_file)>(?:(?!<\1>).)*?</\1>", re.S)
 PASTED = re.compile(r"<pasted_content\b([^>]*)>", re.I)
 NOT_TYPED = MACHINE_PROMPT + ("<local-command", "<bash-", "[Request interrupted", "Implement the following plan:")
@@ -1636,7 +1636,7 @@ def snapshot(path):
 
 # A command that starts another Claude Code with a task: claude -p "...", ... | claude. Not "grep claude notes.md" or "claude mcp list".
 NESTED = re.compile(r"\bclaude(\.exe|\.cmd)?[\"']?(\s+[-\"'$<]|\s*$)", re.I)
-RECORDS = ("folders", "names", "links", "definitions", "moves", "nested")  # what a copy holds besides the files
+RECORDS = ("folders", "names", "links", "definitions", "moves", "nested", "cwd")  # what a copy holds besides the files
 
 
 def definitions(payload):
@@ -1655,7 +1655,7 @@ def definitions(payload):
 def keep_copy(config, payload):
     """A command's effect cannot be read from its text, so remember the files as they were before it."""
     names, files = rule_names(config)[0], watched(config)
-    write_json(copy_path(payload), {"folders": pattern_folders(config), "names": names, "moves": head_moves(files),
+    write_json(copy_path(payload), {"cwd": payload.get("cwd"), "folders": pattern_folders(config), "names": names, "moves": head_moves(files),
                                     "nested": bool(NESTED.search(str((payload.get("tool_input") or {}).get("command", "")))),
                                     "links": [name for name in names if os.path.islink(name)], "definitions": definitions(payload),
                                     **{path: snapshot(path) for path in files + switch_files(payload)}})
@@ -1836,6 +1836,7 @@ def undo_foreign(config, state, payload, fresh, old_ledger, session):
     copies = read_json(kept, None)
     if copies is None:
         return fresh, notes
+    payload = {**payload, "cwd": copies.get("cwd") or payload.get("cwd")}  # the command may have ended with a cd to another project
     names, direct = rule_names(config)
     for name, target in names.items():
         # A rule file became a link to foreign lines: only the link goes, what it points to may be the person's own file.
