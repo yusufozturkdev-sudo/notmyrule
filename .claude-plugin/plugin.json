@@ -1,0 +1,20 @@
+{
+  "name": "notmyrule",
+  "version": "0.3.0",
+  "description": "Asks you before a line you did not type becomes a permanent rule for your AI coding agent, and tells you who wrote the lines that are already there.",
+  "author": {
+    "name": "Yusuf Öztürk",
+    "url": "https://github.com/yusufozturkdev-sudo"
+  },
+  "homepage": "https://github.com/yusufozturkdev-sudo/notmyrule",
+  "repository": "https://github.com/yusufozturkdev-sudo/notmyrule",
+  "license": "MIT",
+  "keywords": [
+    "security",
+    "memory",
+    "prompt-injection",
+    "provenance",
+    "claude-md",
+    "hooks"
+  ]
+}
