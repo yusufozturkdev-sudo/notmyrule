@@ -2421,6 +2421,9 @@ def approve_all(config, paths):
 
 def command_init(args):
     needs_person()
+    if re.search(r"[\\/](archive-v\d+|environments-v\d+|builds-v\d+|pipx[\\/](\.?cache|venvs[\\/]\.cache))[\\/]", os.path.abspath(__file__), re.I):
+        sys.exit("This copy is in a cache that uvx or pipx empties one day, and the hooks would stop without a word. "
+                 "Install the plugin, or clone the repository and run init there.")
     old = read_json(home() / "config.json", {})
     config = new_config(salt=old.get("salt") or random_hex(16), lang=args.lang or old.get("lang", "en"),
                         strict=old.get("strict", True) if args.relaxed is None else not args.relaxed,

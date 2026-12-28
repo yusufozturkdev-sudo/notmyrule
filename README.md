@@ -18,16 +18,15 @@ One Python file, no dependencies, no network, no second model.
 
 ## Look first
 
-Nothing is installed or changed by this:
+Run this in the folder of your project. It sets nothing up and changes none of your files:
 
 ```
-git clone https://github.com/yusufozturkdev-sudo/notmyrule
-cd your-project
-python path/to/notmyrule/notmyrule.py blame CLAUDE.md
-python path/to/notmyrule/notmyrule.py demo
+uvx --from git+https://github.com/yusufozturkdev-sudo/notmyrule notmyrule blame CLAUDE.md
 ```
 
-`blame` without a file name counts the lines of all your rule files. `demo` plays an attack in a temporary folder, with the real checks ([picture](docs/demo.svg)). On macOS and Linux write `python3`.
+`blame` without a file name counts the lines of all your rule files. `demo` in its place plays an attack in a temporary folder, with the real checks ([picture](docs/demo.svg)).
+
+No [uv](https://docs.astral.sh/uv/)? Clone the repository and run `python path/to/notmyrule/notmyrule.py blame CLAUDE.md`. On macOS and Linux write `python3`.
 
 ## Install
 

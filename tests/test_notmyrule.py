@@ -1165,6 +1165,12 @@ class Installing(Case):
             code = nmr.main(list(args))
         return code, out.getvalue()
 
+    def test_init_refuses_a_copy_in_a_cache(self):
+        for path in ("/home/me/.cache/uv/archive-v0/H0eY/lib/python3.13/site-packages/notmyrule.py", "/home/me/.local/pipx/.cache/ab12/notmyrule.py"):
+            with self.subTest(path), mock.patch.object(nmr, "needs_person"), mock.patch.object(nmr, "__file__", path), \
+                    self.assertRaisesRegex(SystemExit, "cache"):
+                nmr.main(["init"])
+
     def test_init_adds_its_hooks_and_uninstall_takes_only_them_out(self):
         settings = self.home / ".claude/settings.json"
         settings.parent.mkdir()
