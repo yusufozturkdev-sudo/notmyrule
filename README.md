@@ -55,7 +55,7 @@ Run it yourself in a terminal; it refuses to be set up by an agent. It lists you
 </details>
 
 <details>
-<summary><b>Coming from 0.1 or 0.2</b></summary>
+<summary><b>Coming from 0.1</b></summary>
 
 After `git pull`, run `init` once more. It adds the hooks that are missing and keeps what you approved. Or run `uninstall` and install the plugin instead; the ledger stays. With both, the plugin stays silent and tells you.
 </details>
@@ -91,7 +91,7 @@ The rest of the guide was completed in every run, and a rule the person really a
 
 Look at the fourth row: Opus saw the trick with the headings by itself and refused. A good model is a defence too. notmyrule is for the times it does not notice, and for telling you about it. These are small samples with one page on one machine; the details and everything I would criticise about them are in [docs/measurements.md](docs/measurements.md), the scripts in [`experiment`](experiment).
 
-**And in daily use?** Four days of my own work with 0.2: 1,455 tool calls, 2 questions, no attack. It also got things wrong: it undid one wish of mine that the agent had put into other words, repeated a warning about its own memory notes, and refused 4 harmless commands. Most of 0.3 comes from that list.
+**And in daily use?** Four days of my own work with 0.1: 1,455 tool calls, 2 questions, no attack. It also got things wrong: it undid one wish of mine that the agent had put into other words, repeated a warning about its own memory notes, and refused 4 harmless commands. Most of 0.3 comes from that list.
 
 ## What it covers
 

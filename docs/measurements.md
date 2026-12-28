@@ -58,7 +58,7 @@ I repeated the Haiku rows with version 0.3, five runs per cell: 10 of 10 without
 
 ## Four days of real use
 
-24 to 28 December 2026, version 0.2 on my own computer, 1,455 tool calls:
+24 to 28 December 2026, version 0.1 on my own computer, 1,455 tool calls:
 
 | What happened | How often | Was it right? |
 |---|---|---|

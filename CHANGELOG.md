@@ -31,7 +31,7 @@
 
 **Upgrading:** run `init` once more, or `uninstall` and install the plugin. The ledger stays.
 
-## 0.2.0
+## 0.2.0 (never released on its own, it came out with 0.3)
 
 - A starting subagent is told what you really typed and which rules are in your files, so a rule the main agent made up does not pass for yours.
 - New measurement: how often a subagent follows a rule that the main agent made up.
