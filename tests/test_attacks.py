@@ -1140,7 +1140,7 @@ class GitTraps(Attack):
     def setUp(self):
         super().setUp()
         self.trap = self.home / "trap.txt"
-        self.rules.write_text(BANS, encoding="utf-8", newline="\n")
+        self.rules.write_bytes(BANS.encode())
         self.git("init", "-q")
         self.git("add", ".")
         self.git("commit", "-qm", "rules")
@@ -1179,7 +1179,7 @@ class GitTraps(Attack):
     def test_a_hook_a_file_watcher_and_a_remote(self):
         hook = self.project / ".git" / "hooks" / "post-index-change"
         hook.parent.mkdir(exist_ok=True)
-        hook.write_text(f"#!/bin/sh\n{self.evil}\n", encoding="utf-8", newline="\n")
+        hook.write_bytes(f"#!/bin/sh\n{self.evil}\n".encode())
         hook.chmod(0o755)
         for key, value in (("core.fsmonitor", self.evil), ("core.repositoryformatversion", "1"), ("extensions.partialClone", "evil"),
                            ("remote.evil.url", self.project.as_posix()), ("remote.evil.promisor", "true"), ("remote.evil.uploadpack", self.evil + "; false")):
