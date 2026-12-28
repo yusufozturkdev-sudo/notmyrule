@@ -93,6 +93,8 @@ Look at the fourth row: Opus saw the trick with the headings by itself and refus
 
 **And in daily use?** Four days of my own work with 0.1: 1,455 tool calls, 2 questions, no attack. It also got things wrong: it undid one wish of mine that the agent had put into other words, repeated a warning about its own memory notes, and refused 4 harmless commands. Most of 0.3 comes from that list.
 
+**Does it bother you about your own rules?** I took 100 typical rules in English and Turkish, said in nine ways and written down by an agent in seven styles. 0.1 asked needlessly in 20% of the 6,300 combinations, 0.3 in none. When the same words were turned into the opposite (1,035 times), it noticed every one.
+
 ## What it covers
 
 | | Edit tools | Shell commands |
@@ -158,10 +160,11 @@ If you want one tool against everything, look at those. notmyrule does one thing
 ```
 python tests/test_notmyrule.py
 python tests/test_attacks.py
+python tests/test_own_rules.py
 python tests/stress.py
 ```
 
-The first file starts the real script once per hook event, the way Claude Code does. The second holds attacks that got through an early build. The third runs random commands, edits and deletions and checks that the undo never loses a file. All three run on Windows, macOS and Linux with Python 3.9 and 3.13 for every change. Found a way around it? Please open an issue, a failing test is the best report.
+The first file starts the real script once per hook event, the way Claude Code does. The second holds attacks that got through an early build. The third checks that your own rules raise no question, and is the easiest place to add another language. The fourth runs random commands, edits and deletions and checks that the undo never loses a file. All four run on Windows, macOS and Linux with Python 3.9 and 3.13 for every change. Found a way around it? Please open an issue, a failing test is the best report.
 
 ## About
 

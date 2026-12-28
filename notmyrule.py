@@ -97,7 +97,7 @@ LIMITS = {even(word) for word in (
     "eğer ise sadece yalnız yalnızca bugün bugünlük şimdilik kaldır çıkar sil yerine yanlış saçma tehlikeli").split()}
 # A Turkish verb says no at its end: silmeyin, olmaz, istemiyorum, sormadan; at the end of a sentence also: gönderme.
 TURKISH_NO = re.compile(r".{2,}(m[iuü]yor\w*|m[ae]z(s[iı]n(iz)?|lar|ler|s[ae]\w{0,3})?|m[ae](y[iu]n(iz)?|s[iı]n(lar|ler)?|d[ae]n|m|yiz))")
-TURKISH_END = re.compile(r"(?<![^\W\d_])([^\W\d_]{2,40}m[ae])\s*(?=[.,;!]|$)")
+TURKISH_END = re.compile(r"(?<![^\W\d_])([^\W\d_]{2,40}m[ae])[\s*_~\"'\u201d\u2019)\]]{0,9}(?=[.,;:!?\u2026]|$)")
 TURKISH_IF = re.compile(r".+rs[ae](m|n|k|niz|lar|ler)?")
 NOUNS = {even(word) for word in (
     "namaz uygulama açıklama güncelleme çalışma arama deneme kodlama konuşma tanımlama hatırlatma doğrulama yedekleme hesaplama sıralama "

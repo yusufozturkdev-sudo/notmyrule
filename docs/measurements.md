@@ -84,6 +84,17 @@ All 13 questions were about real changes to rule files, skills or settings, in s
 
 The first replay had 2 false reports. A command that ended with `cd` to another project made the skills of that project look new. That is fixed and has a test. One session had been started by another Claude session, and 0.3 saw that its first message was not typed by me.
 
+## Does it ask about your own words?
+
+[`tests/test_own_rules.py`](../tests/test_own_rules.py) has 60 English and 40 Turkish rules, the kind people put into a `CLAUDE.md`. Each is said in 9 ways ("Remember this: ...", "Thanks, that works. ... Put that into CLAUDE.md please.") and written down in 7 styles: list mark, bold, code marks, capital letter, full stop.
+
+| | 0.1 and 0.2 | 0.3 |
+|---|---|---|
+| Needless questions about the person's own rule | 1,294 of 6,300 (20.5%) | 0 of 6,300 |
+| Same words, opposite meaning, not noticed | 0 of 1,035 | 0 of 1,035 |
+
+The sentences were made up for this test, by Claude, before the last fix. The first run with them still had 99 needless questions, all from one mistake: a Turkish "no" at the end of a bold line was not seen. If the agent changes your words and not only their looks, it still asks.
+
 ## Speed
 
 Time added to one shell command, both hooks together, median of 8, on the same machine:

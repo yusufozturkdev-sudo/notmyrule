@@ -27,7 +27,8 @@
 
 **Tested**
 
-- `tests/test_attacks.py` holds the attacks of a review that was only asked to break it. Most of them got through an early build of this version.
+- `tests/test_attacks.py` holds the attacks of two reviews that were only asked to break it. Most of them got through an early build of this version.
+- `tests/test_own_rules.py` says 100 typical rules in many ways. 0.1 asked needlessly about 20% of them, 0.3 about none.
 
 **Upgrading:** run `init` once more, or `uninstall` and install the plugin. The ledger stays.
 
