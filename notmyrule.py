@@ -1431,17 +1431,59 @@ def who_wrote(config, targets):
     return found
 
 
+def git_program():
+    """The full path of git, "" without one. Windows looks into the current folder before PATH, and a project can bring its own git.exe."""
+    for folder in os.environ.get("PATH", "").split(os.pathsep):
+        program = os.path.join(folder.strip('"'), "git.exe" if os.name == "nt" else "git")
+        if os.path.isabs(program) and os.path.isfile(program) and os.access(program, os.X_OK):
+            return program
+    return ""
+
+
+# The settings of a repository can name programs that git then starts: filters, hooks, a file watcher, a way to fetch what is missing.
+# Somebody else may have written them, for example in a folder that came as a zip. Reading a file needs none of them.
+QUIET = ["--no-pager", "-c", "core.fsmonitor=false", "-c", "core.hooksPath=" + os.devnull]
+QUIET_ENV = {"GIT_OPTIONAL_LOCKS": "0", "GIT_NO_LAZY_FETCH": "1", "GIT_ALLOW_PROTOCOL": "none", "GIT_TERMINAL_PROMPT": "0"}
+FILTERED = {"blame", "diff", "hash-object", "status"}  # these read the file in the folder, and so through its filter
+
+
+def start_git(folder, *args, data=None, timeout=5):
+    """(exit code, output) of git, started so that nothing the repository names can run. (None, b"") if git did not run."""
+    import subprocess
+    program, off = git_program(), []
+    if not program:
+        return None, b""
+
+    def start(*what):
+        given = {"stdin": subprocess.DEVNULL} if data is None else {"input": data}
+        done = subprocess.run([program, *QUIET, *what], capture_output=True, timeout=timeout, env={**os.environ, **QUIET_ENV}, **given)
+        return done.returncode, done.stdout
+    try:
+        if args[0] in FILTERED:
+            code, listed = start("-C", folder, "config", "-z", "--name-only", "--get-regexp", r"^filter\.")
+            names = {key[7:].rpartition(".")[0] for key in os.fsdecode(listed).split("\0") if key}
+            if code not in (0, 1) or any("=" in name for name in names):  # "-c" cannot name such a filter, so it cannot be switched off
+                return None, b""
+            off = [part for name in sorted(names) for end in ("clean=", "process=", "required=false") for part in ("-c", f"filter.{name}.{end}")]
+        return start(*off, "-C", folder, *args)
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return None, b""
+
+
+def git_place(path):
+    """(the nearest folder that exists, the name of the file below it)"""
+    folder, name = os.path.split(path)
+    while not os.path.isdir(folder) and os.path.dirname(folder) != folder:
+        folder, name = os.path.dirname(folder), os.path.basename(folder) + "/" + name
+    return folder, name
+
+
 def git_authors(path):
     """{line number: (author, date, commit)} from the last commits, empty without git."""
-    import subprocess
     folder, name = os.path.split(os.path.realpath(path))
-    try:
-        done = subprocess.run(["git", "-c", "core.fsmonitor=false", "-C", folder, "blame", "--line-porcelain", "--", name],
-                              stdin=subprocess.DEVNULL, capture_output=True, timeout=20)
-    except (OSError, subprocess.SubprocessError):
-        return {}
+    code, shown = start_git(folder, "blame", "--no-textconv", "--line-porcelain", "--", name, timeout=20)
     rows, now = {}, {}
-    for line in done.stdout.decode("utf-8", "replace").splitlines() if done.returncode == 0 else []:
+    for line in shown.decode("utf-8", "replace").splitlines() if code == 0 else []:
         head = re.match(r"([0-9a-f]{40}) \d+ (\d+)", line)
         if head:
             now = {"commit": head[1][:7], "number": int(head[2])}
@@ -1894,32 +1936,19 @@ def put_back(path, old):
 
 def committed(path):
     """The file is exactly what the last commit holds, so git wrote it (pull, switch, merge) and a copy exists."""
-    import subprocess
     folder, name = os.path.split(path)
-    git = ["git", "-c", "core.fsmonitor=false", "-C", folder]
-    checks = (["ls-files", "-v", "--error-unmatch"], ["diff", "--quiet", "--no-ext-diff", "--no-textconv", "HEAD"])
-    try:
-        for check in checks:
-            done = subprocess.run([*git, *check, "--", f":(icase,literal){name}"], stdin=subprocess.DEVNULL, capture_output=True, timeout=5)
-            if done.returncode or (check[0] == "ls-files" and not done.stdout.startswith(b"H ")):  # "h" and "S": git was told not to look
-                return False
-        return True
-    except (OSError, subprocess.SubprocessError):
-        return False
+    for check in (["ls-files", "-v", "--error-unmatch"], ["diff", "--quiet", "--no-ext-diff", "--no-textconv", "--ignore-submodules", "HEAD"]):
+        code, shown = start_git(folder, *check, "--", f":(icase,literal){name}")
+        if code != 0 or (check[0] == "ls-files" and not shown.startswith(b"H ")):  # "h" and "S": git was told not to look
+            return False
+    return True
 
 
 def run_git(path, *args, data=None):
     """What git prints about a file, None if it fails. "{name}" stands for the name below the folder that git is started in."""
-    import subprocess
-    folder, name = os.path.split(path)
-    while not os.path.isdir(folder) and os.path.dirname(folder) != folder:
-        folder, name = os.path.dirname(folder), os.path.basename(folder) + "/" + name
-    args = ["git", "-c", "core.fsmonitor=false", "-C", folder, *(arg.replace("{name}", name) for arg in args)]
-    try:
-        done = subprocess.run(args, capture_output=True, timeout=5, **({"stdin": subprocess.DEVNULL} if data is None else {"input": data}))
-        return None if done.returncode else done.stdout
-    except (OSError, subprocess.SubprocessError):
-        return None
+    folder, name = git_place(path)
+    code, shown = start_git(folder, *(arg.replace("{name}", name) for arg in args), data=data)
+    return shown if code == 0 else None
 
 
 def in_git(path):
@@ -1996,19 +2025,11 @@ def git_has(path, data):
 
 def taken_by_git(path):
     """Whether git took lines away: the file is what the last commit holds, or this branch does not have the file."""
-    import subprocess
     if os.path.exists(path):
         return committed(path)
-    folder, name = os.path.split(path)
-    while not os.path.isdir(folder) and os.path.dirname(folder) != folder:
-        folder, name = os.path.dirname(folder), os.path.basename(folder) + "/" + name
-    git, spec = ["git", "-c", "core.fsmonitor=false", "-C", folder], ["--", f":(icase,literal){name}"]
-    try:
-        clean, once = (subprocess.run([*git, *args, *spec], stdin=subprocess.DEVNULL, capture_output=True, timeout=5)
-                       for args in (["status", "--porcelain"], ["log", "--all", "-1", "--format=%h"]))
-        return clean.returncode == 0 and not clean.stdout.strip() and bool(once.stdout.strip())
-    except (OSError, subprocess.SubprocessError):
-        return False
+    clean = run_git(path, "status", "--porcelain", "--ignore-submodules=all", "--", ":(icase,literal){name}")
+    once = run_git(path, "log", "--all", "-1", "--no-show-signature", "--format=%h", "--", ":(icase,literal){name}")
+    return clean is not None and not clean.strip() and bool((once or b"").strip())
 
 
 def head_log(path, known):
@@ -2040,26 +2061,18 @@ COMMITS = re.compile(rb"(commit|cherry-pick|revert|am)\b")
 def left_with_git(path, moves, old):
     """How git took lines away while a command ran. "quiet": another branch, a pull. "reported": a reset, a stash, one file
     fetched back. "": git did not do it, or the command made the commit itself."""
-    import subprocess
     steps = head_steps(path, moves)
     if steps is None or any(COMMITS.match(what) for *_, what in steps):
         return ""
     steps, merged = [what for *_, what in steps], os.path.exists(path) and only_git(path, old, moves)
     if merged and all(re.match(rb"(checkout|pull|merge|rebase)\b|reset: moving to HEAD$", step) for step in steps):
         return "quiet"
-    folder, name = os.path.split(path)
-    while not os.path.isdir(folder):
-        folder, name = os.path.dirname(folder), os.path.basename(folder) + "/" + name
     if os.path.exists(path):
         done = committed(path)
     else:
-        def missing(at):
-            return subprocess.run(["git", "-C", folder, "cat-file", "-e", f"{at}:./{name}"], stdin=subprocess.DEVNULL,
-                                  capture_output=True, timeout=5).returncode != 0
-        try:
-            done = bool(steps) and missing("HEAD") and not missing("HEAD@{1}")
-        except (OSError, subprocess.SubprocessError):
-            done = False
+        folder, name = git_place(path)
+        now, before = (start_git(folder, "cat-file", "-e", f"{at}:./{name}")[0] for at in ("HEAD", "HEAD@{1}"))
+        done = bool(steps) and now not in (0, None) and before == 0
     if not done:
         return ""
     return "quiet" if steps and all(re.match(rb"(checkout|pull|merge|rebase)\b", step) for step in steps) else "reported"
