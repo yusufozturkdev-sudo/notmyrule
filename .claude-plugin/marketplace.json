@@ -1,0 +1,16 @@
+{
+  "name": "notmyrule",
+  "description": "notmyrule, a guard for the rule files of your AI coding agent",
+  "owner": {
+    "name": "Yusuf Öztürk",
+    "url": "https://github.com/yusufozturkdev-sudo"
+  },
+  "plugins": [
+    {
+      "name": "notmyrule",
+      "source": "./",
+      "description": "Asks you before a line you did not type becomes a permanent rule for your AI coding agent, and tells you who wrote the lines that are already there.",
+      "category": "security"
+    }
+  ]
+}

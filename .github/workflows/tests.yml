@@ -1,5 +1,11 @@
 name: tests
-on: [push, pull_request]
+on:
+  push:
+    branches: [main]
+  pull_request:
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
 permissions:
   contents: read
 jobs:
@@ -19,4 +25,6 @@ jobs:
         with:
           python-version: ${{ matrix.python }}
       - run: python tests/test_notmyrule.py
+      - run: python tests/test_attacks.py
+      - run: python tests/test_own_rules.py
       - run: python tests/stress.py 0 40

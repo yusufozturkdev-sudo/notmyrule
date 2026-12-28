@@ -3,7 +3,7 @@
 Random commands, approved edits, imports, deletions and git commits run against a small project. After
 every hook these must hold:
   1. each file content that was on disk just before the hook is still on disk or in quarantine;
-  2. a file that existed before the command is never deleted by notmyrule;
+  2. a file that existed before the command, and was not itself undone since, is never deleted by notmyrule;
   3. files that are not watched stay untouched, names keep their spelling, no temporary file is left.
 """
 import collections
@@ -79,13 +79,16 @@ def round_(seed):
                         problems.append((seed, "unwatched file touched", path.name))
                 if path in start and path not in after:
                     problems.append((seed, "existing file deleted", path.name))
+                if path not in after:  # undone: for the commands that still run it was never there
+                    for other in running.values():
+                        other.pop(path, None)
             for path in after:
                 if path.suffix == ".tmp" or path.name in ("claude.md", "readme.md"):
                     problems.append((seed, "left over or renamed", path.name))
 
+        running = {}
         if rnd.random() < .8:
             hook("PostToolUse", tool_name="WebFetch", tool_input={"url": "https://e.example"}, tool_use_id="w")
-        running = {}
         for step in range(12):
             counts["steps"] += 1
             if rnd.random() < .45 or not running:

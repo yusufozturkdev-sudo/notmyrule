@@ -1,0 +1,22 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "notmyrule"
+version = "0.3.0"
+description = "Asks you before a line you did not type becomes a permanent rule for your AI coding agent, and tells you who wrote the lines that are already there."
+readme = "README.md"
+license = "MIT"
+requires-python = ">=3.9"
+authors = [{ name = "Yusuf Öztürk" }]
+keywords = ["claude-code", "prompt-injection", "ai-security", "memory", "provenance"]
+
+[project.urls]
+Homepage = "https://github.com/yusufozturkdev-sudo/notmyrule"
+
+[project.scripts]
+notmyrule = "notmyrule:main"
+
+[tool.setuptools]
+py-modules = ["notmyrule"]
