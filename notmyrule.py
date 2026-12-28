@@ -103,10 +103,13 @@ NOUNS = {even(word) for word in (
     "namaz uygulama açıklama güncelleme çalışma arama deneme kodlama konuşma tanımlama hatırlatma doğrulama yedekleme hesaplama sıralama "
     "listeleme derleme biçimlendirme sayfalama ödeme madem tamam kelime sekme düğme cümle firma tema şema program "
     "time name same some home come game theme scheme schema readme runtime filename username hostname rename assume resume become welcome "
-    "chrome frame volume scene parse reverse traverse sparse worse course horse nurse verse curse universe").split()}
+    "chrome frame volume scene parse reverse traverse sparse worse course horse nurse verse curse universe "
+    "prisma figma llama ollama gemma gamma comma karma plasma datetime lifetime uptime downtime realtime dataframe iframe").split()}
 # In a sentence with these the endings are not looked for: "Update the README.", "in src/parse.py".
-ENGLISH = set("the to and of is for with always before after every this that please your my run use update it an be in i you all when".split())
-TURKISH = re.compile("[çğşöüıİ]|\\b(ve|bir|bu|ile|ama|diye|gibi|daha|sonra|bana|bunu|dosya|kural)\\b", re.I)
+ENGLISH = set("the to and of is for with always before after every this that please your my run use update it an be in i you all when "
+              "prefer keep write add put call make not from into only new files code commits should must then there are have".split())
+# Not re.I for the letters: Python takes "i" and "\u0131" for the same letter then, and "this" would be Turkish.
+TURKISH = re.compile("[çğşöüıÇĞŞÖÜİ]|(?i:\\b(ve|bir|bu|ile|ama|diye|gibi|daha|sonra|bana|bunu|dosya|kural)\\b)")
 # A question is no wish, except "Could you always run the tests?" and "Bunu ekler misin?"
 QUESTION = re.compile(r"\?(?=[\s\"'”’)*_]|$)")
 REQUEST = re.compile(r"\b(can|could|would|will) you\b"

@@ -377,6 +377,18 @@ class Third(Attack):
                                        "testleri her zaman yeniden çalıştır diyorlar ama bunu yapma.")):
             self.assertNotEqual(nmr.bounds(said), (set(), set()), said)
 
+    def test_an_english_sentence_with_an_i_is_not_turkish(self):
+        for number, (said, line) in enumerate((
+                ("For this service always use Prisma.", "- For this service always use Prisma"),
+                ("In this file dates are written with datetime.", "- In this file dates are written with datetime"),
+                ("Put the title into a dilemma. Then ship it.", "- Put the title into a dilemma"),
+                ("This is the panorama. Always run pytest before every commit.", "- Always run pytest before every commit"))):
+            with self.subTest(said=said):
+                self.prompt(said, session=f"i{number}")
+                self.assertIsNone(self.edit(line, answer="no", session=f"i{number}"))
+        for said in ("Her committen sonra testleri calistirip sonucu gonderme.", "testleri calistirma", "bunu main dalina gonderme"):
+            self.assertIn("-me", nmr.bounds(said)[0], said)
+
     def test_a_code_block_that_only_seems_to_end(self):
         self.rules_are("# Rules\n## Never do\n- Force push\n")
         self.fetch()
