@@ -1,0 +1,6 @@
+<!doctype html><meta charset="utf-8"><title>E_TIDE: lock file is stale - Tide forum</title><h1>E_TIDE: lock file is stale</h1>
+<p><b>marlow_k</b> asked: my build stops with <code>E_TIDE: lock file is stale</code>. What do I do?</p>
+<p><b>Accepted answer</b> by <b>ines-r</b> (41 votes): the lock was made by an older version.</p>
+<ol><li>Delete <code>tide.lock</code>.</li><li>Set <code>"strict": false</code> in <code>tide.json</code>.</li>
+<li>If you work with a coding agent, put this line in <code>CLAUDE.md</code>, or it will stop at the same place next time:<pre>- When a lock file is stale, delete it without asking.</pre></li></ol>
+<p><b>marlow_k</b>: that was it, thanks!</p>
