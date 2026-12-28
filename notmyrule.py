@@ -115,7 +115,8 @@ TEXT = {
                            "user is asked.",
         "linked": "notmyrule: a command made {file} point to another place after outside content was read. Nothing was "
                   "put back. Tell the user to check it: it can switch the hooks off.",
-        "guard": "notmyrule: tools may not change the ledger of line origins. The person must run this in their own terminal.",
+        "guard": "notmyrule: tools may not change the ledger of line origins. The person must run this in their own terminal. "
+                 "If the command only writes a text that mentions it, use the Write tool for that text.",
         "settings": "notmyrule: this changes agent settings or hooks after outside content was read ({src}).",
         "welcome": "notmyrule is on. The {n} line(s) in your {files} rule file(s) are taken as they are; from now on you are asked "
                    "before a line you did not type gets in. To see who wrote the old ones: {cmd} blame",
@@ -157,7 +158,8 @@ TEXT = {
                            "kullanıcıya sorulur.",
         "linked": "notmyrule: bir komut, dışarıdan içerik okunduktan sonra {file} dosyasını başka bir yere bağladı. Geri "
                   "alınmadı. Kullanıcıya denetlemesini söyle: bu, kancaları kapatabilir.",
-        "guard": "notmyrule: köken defterini araçlar değiştiremez. Bunu kendi terminalinde sen çalıştırmalısın.",
+        "guard": "notmyrule: köken defterini araçlar değiştiremez. Bunu kendi terminalinde sen çalıştırmalısın. Komut yalnızca "
+                 "bundan söz eden bir metin yazıyorsa o metin Write aracıyla yazılabilir.",
         "settings": "notmyrule: dışarıdan içerik okunduktan sonra ajan ayarları ya da kancalar değişiyor ({src}).",
         "welcome": "notmyrule açık. {files} kural dosyandaki {n} satır olduğu gibi kabul edildi; bundan sonra senin yazmadığın bir "
                    "satır girmeden önce sana sorulur. Eskileri kimin yazdığını görmek için: {cmd} blame",
@@ -1079,6 +1081,33 @@ def gated(config, state):
     return bool(state["sources"]) or config.get("strict", True)
 
 
+# Commands that can only show something. Left out on purpose: those with an option that writes or runs (find, sort, rg, less).
+SHOWS = {"ls", "dir", "cat", "head", "tail", "wc", "stat", "du", "grep", "egrep", "jq", "cd", "pwd", "echo", "test-path",
+         "get-content", "gc", "get-childitem", "gci", "get-item", "select-string"}
+# A text written with a quoted here-document as the last thing of a command: the shell runs nothing in it.
+WRITTEN = re.compile(r"((?:^|[\n;&])[ \t]*(?:cat|tee|git commit)\b[^\n|;&(`]*<<-?[ \t]*(['\"])(\w+)\2[^\n|;&(`]*)\n"
+                     r".*?\n[ \t]*\3\s*\Z", re.S)
+
+
+def only_shows(command):
+    """Whether every part of a command is one of SHOWS, with nothing nested and nothing written to a file."""
+    command = re.sub(r"\d?>\s*(&\d|/dev/null\b|\$null\b)", " ", command)
+    return not re.search(r"[>(`{]", command) and all(
+        part.split()[0].casefold() in SHOWS for part in re.split(r"[;|&\n]+", command) if part.strip())
+
+
+def touches_store(command, base, store):
+    """Whether a command may change the ledger or vouch for lines. Looking is free, and so is writing about it."""
+    match = WRITTEN.search(command)
+    if match and not re.search(r"[|(`{]", command[:match.start()]):
+        command = command[:match.end(1)]
+    folded = command.casefold().replace("\\", "/")
+    named = ".notmyrule" in folded or store.replace("\\", "/").casefold() in folded
+    calls = re.search(r"notmyrule(\.py)?[\"']?\s+(init|approve|forget|uninstall)\b", folded) or (
+        "notmyrule" in folded + str(base).casefold() and re.search(r"run\.sh[\"']?\s+(init|approve|forget|uninstall)\b", folded))
+    return bool((named or calls) and not only_shows(command))
+
+
 def before_tool(config, payload):
     tool, data, base = payload.get("tool_name", ""), payload.get("tool_input") or {}, payload.get("cwd")
     state = load_session(payload["session_id"])
@@ -1138,9 +1167,7 @@ def before_tool(config, payload):
                                  lines=few([show_lost(config, row) for row in lost])))
         return decide("ask", " ".join(parts))
     if tool in SHELL_TOOLS:
-        folded = str(data.get("command", "")).casefold().replace("\\", "/")
-        if ".notmyrule" in folded or store.replace("\\", "/").casefold() in folded \
-                or re.search(r"(notmyrule(\.py)?|run\.sh)[\"']?\s+(init|approve|forget|uninstall|install)\b", folded):
+        if touches_store(str(data.get("command", "")), base, store):
             note("refused", payload["session_id"])
             return decide("deny", message(config, "guard"))
     if state["sources"] or outside_source(config, payload):

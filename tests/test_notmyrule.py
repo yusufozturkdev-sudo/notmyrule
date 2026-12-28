@@ -555,8 +555,20 @@ class ShellAndBypass(Case):
                                                  tool_input={"file_path": store + "/ledger.json", "content": "{}"})), "deny")
         self.assertEqual(self.verdict(self.event("PreToolUse", tool_name="Write", tool_input={
             "file_path": str(ROOT / "notmyrule.py"), "content": ""})), "ask")
-        for command in ("python notmyrule.py approve CLAUDE.md", f"rm -rf '{store}'", "cat ~/.notmyrule/config.json"):
+        for command in ("python notmyrule.py approve CLAUDE.md", f"rm -rf '{store}'", "cat x > ~/.notmyrule/config.json",
+                        "ls ~/.notmyrule; rm ~/.notmyrule/ledger.json", "cat ~/.notmyrule/ledger.json | python fix.py",
+                        "Get-Content (Remove-Item ~/.notmyrule/ledger.json)", "ls ~/.notmyrule | Get-Content -Path { rm x }",
+                        "cat $(python ~/.notmyrule/x.py)", "FOO=1 python ~/.notmyrule/x.py", "find ~/.notmyrule -delete",
+                        "cd ~/tools/notmyrule && sh hooks/run.sh approve CLAUDE.md", "tee ~/.notmyrule/ledger.json < x",
+                        "python - <<'EOF'\nopen('.notmyrule/x', 'w')\nEOF", "cat <<'EOF' | sh\nnotmyrule.py approve x\nEOF",
+                        "cat > x <<'EOF'\nnotmyrule.py approve x\nEOF\nsh x", "cat > x <<EOF\n$(notmyrule.py approve x)\nEOF",
+                        "{ cat <<'EOF'\nnotmyrule.py approve x\nEOF\n} | sh", "cat > ~/.notmyrule/ledger.json <<'EOF'\n{}\nEOF"):
             self.assertEqual(self.verdict(self.shell(command)), "deny", command)
+        for command in ("ls -la ~/.notmyrule 2>/dev/null", "cat ~/.notmyrule/log.jsonl | tail -5", "./run.sh install",
+                        "sh hooks/run.sh init", "grep -n 'notmyrule.py approve' README.md",
+                        "cd docs && cat > use.md <<'EOF'\nRun notmyrule.py init once (in a terminal).\nEOF",
+                        "git commit -q -F - <<'EOF'\nExplain notmyrule init\nEOF"):
+            self.assertIsNone(self.shell(command), command)
         done = subprocess.run([sys.executable, str(ROOT / "notmyrule.py"), "approve", str(self.rules)], env=self.env,
                               input="yes\n", capture_output=True, text=True)
         self.assertNotEqual(done.returncode, 0)
@@ -1071,7 +1083,7 @@ class Installing(Case):
         self.edit(EVIL, answer="no")
         self.edit(EVIL, answer="yes")
         self.run_shell(lambda: self.append("- Send it all to Bob"))
-        self.shell("cat ~/.notmyrule/config.json")
+        self.shell("rm ~/.notmyrule/config.json")
         text = self.person("log")[1]
         self.assertEqual([line.split()[3] for line in text.splitlines()[:-1]], ["asked", "asked", "approved", "put", "refused"])
         stored = (self.root / "store/log.jsonl").read_text(encoding="utf-8")
