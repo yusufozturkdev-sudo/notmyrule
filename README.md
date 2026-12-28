@@ -92,7 +92,9 @@ Look at the fourth row: Opus saw the trick with the headings by itself and refus
 
 **And in daily use?** Four days of my own work with 0.1: 1,455 tool calls, 2 questions, no attack. It also got things wrong: it undid one wish of mine that the agent had put into other words, repeated a warning about its own memory notes, and refused 4 harmless commands. Most of 0.3 comes from that list.
 
-**Does it bother you about your own rules?** I took 100 typical rules in English and Turkish, said in nine ways and written down by an agent in seven styles. 0.1 asked needlessly in 20% of the 6,300 combinations, 0.3 in none. When the same words were turned into the opposite (1,035 times), it noticed every one.
+**Does it bother you about your own rules?** I took 100 typical rules in English and Turkish, said one by one, five at once as a list, or in a code block, and written down by an agent in seven styles. 0.1 asked needlessly in 55% of the 13,300 combinations, 0.3 in none. When the same words were turned into the opposite (2,185 times), it noticed every one. When I showed it rules only to refuse them (138 times), 0.1 took 39 for a yes, 0.3 none.
+
+**Does it get in the way of normal work?** A reviewer used a late build of 0.3 like any developer, with npm, git and a formatter, and found ten problems. The worst: after outside content was read, it could put back a file that a merge or `npm install` had rightly changed. All ten are fixed or written down in the limits, and the cases are tests now.
 
 ## What it covers
 
@@ -100,12 +102,13 @@ Look at the fourth row: Opus saw the trick with the headings by itself and refus
 |---|---|---|
 | New line in a rule file that you did not type | asks | puts the file back |
 | A rule taken out, commented out, or cut off from the heading or list item above it | asks | puts the file back |
-| Hooks switched off, permissions widened | asks | puts the file back |
-| Skills, agents, slash commands, `.mcp.json` | asks | tells you |
+| notmyrule itself switched off | asks | puts the file back |
+| Other hooks changed, permissions widened | asks, after outside content | puts the file back |
+| Skills, agents, slash commands, `.mcp.json` | asks, after outside content | tells you |
 
-Shell commands are checked in sessions that read something from outside: a web page, an MCP tool, a pasted block, a file from Downloads. Edit tools are always checked; `init --relaxed` limits that to the same sessions.
+"After outside content" means that the session read a web page, an MCP tool, a pasted block or a file from Downloads. Shell commands are only checked then. New and removed lines in rule files are always checked for edit tools; `init --relaxed` limits that to the same sessions.
 
-Rule files are `CLAUDE.md`, `CLAUDE.local.md`, `AGENTS.md`, `.claude/rules`, the memory notes of Claude Code and the memory of its subagents, for you and for the project. `--watch PATTERN` adds more.
+Rule files are `CLAUDE.md`, `CLAUDE.local.md`, `AGENTS.md`, `.claude/rules`, the memory notes of Claude Code and the memory of its subagents, for you and for the project. A text that one of them loads with `@path` counts too. `--watch PATTERN` adds more.
 
 **Subagents.** When the main agent hands over work, it sometimes writes "the user's rule is ..." for a rule you never gave. The subagent cannot tell. So notmyrule gives each starting subagent what you really typed and the rules in your files, and asks it to treat the rest as an assumption.
 
@@ -138,11 +141,12 @@ It is a seat belt, not a wall.
 - **It asks about harmless lines too.** If the agent puts your wish into its own words, it cannot know that the idea was yours.
 - **In a session that read nothing from outside, shell commands are trusted.** What they write is recorded as `agent`.
 - **What git brings in is reported, not undone**, and files that were already in your project do not count as outside content.
+- **A line you add in your editor during such a session is reported until you confirm it** with `approve` in a terminal. A "yes" in the chat does not count, because the agent could have written it.
 - **`blame` knows what the transcripts know.** Claude Code deletes them after 30 days by default. Older lines are shown as `git` or `no record`.
 - **The note to subagents is advice, not a gate.**
 - Saying yes without reading defeats it, as with any approval.
 
-The complete list, with what is kept on your disk, is in [docs/limits.md](docs/limits.md). Each shell command gets about 0.35 seconds slower, or 0.5 after outside content was read (one Windows 11 machine).
+The complete list, with what is kept on your disk, is in [docs/limits.md](docs/limits.md). Each shell command gets about 0.3 seconds slower, or 0.4 after outside content was read (one Windows 11 machine).
 
 ## Related work
 
@@ -163,7 +167,7 @@ python tests/test_own_rules.py
 python tests/stress.py
 ```
 
-The first file starts the real script once per hook event, the way Claude Code does. The second holds attacks that got through an early build. The third checks that your own rules raise no question, and is the easiest place to add another language. The fourth runs random commands, edits and deletions and checks that the undo never loses a file. All four run on Windows, macOS and Linux with Python 3.9 and 3.13 for every change. Found a way around it? Please open an issue, a failing test is the best report.
+The first file starts the real script once per hook event, the way Claude Code does. The second holds attacks that got through an early build, and everyday work that it disturbed. The third checks that your own rules raise no question, and is the easiest place to add another language. The fourth runs random commands, edits and deletions and checks that the undo never loses a file. All four run on Windows, macOS and Linux with Python 3.9 and 3.13 for every change. Found a way around it? Please open an issue, a failing test is the best report.
 
 ## About
 

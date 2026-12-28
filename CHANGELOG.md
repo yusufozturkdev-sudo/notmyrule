@@ -24,11 +24,19 @@
 - `grep "fetch(" src/` is not the network, but `npm install` and `ssh` are.
 - Commands that only look at `~/.notmyrule`, or write a text about it, are no longer refused.
 - Some tools of the Claude desktop app no longer count as outside content.
+- `status` tells you when the project in this folder switches all hooks off.
+- Your own rules as a list or in a code block raise no question any more. "- No semicolons." in a list says no to semicolons, not to the list.
+- A command that writes a rule and commits it at once is undone too. Before, the commit made it look like something git had brought.
+- A rule also belongs to the `<tag>` around it, to an *italic* or quoted heading, and to a line without a colon that leads to its list. Bringing back an `@import` that was commented out raises a question.
+- A pull, a merge conflict or a stash is no longer mistaken for a write of the command, and `npm install` is no longer undone when `CLAUDE.md` mentions `@package.json`.
+- When `git checkout` or `git reset` writes over a rule that was not committed, the old text is kept in the quarantine folder and you are told where.
+- A formatter that pads a table or changes an indent changes no rule.
+- The notes and rule files are read once per event. With 200 memory notes a command is about twice as fast as in the first builds of 0.3.
 
 **Tested**
 
-- `tests/test_attacks.py` holds the attacks of two reviews that were only asked to break it. Most of them got through an early build of this version.
-- `tests/test_own_rules.py` says 100 typical rules in many ways. 0.1 asked needlessly about 20% of them, 0.3 about none.
+- `tests/test_attacks.py` holds the attacks of the reviews that were only asked to break it, most of which got through an early build of this version, and the everyday cases of a review that only used it for normal work.
+- `tests/test_own_rules.py` says 100 typical rules in many ways, one by one, as a list and in a code block. 0.1 asked needlessly about 55% of them, 0.3 about none.
 
 **Upgrading:** run `init` once more, or `uninstall` and install the plugin. The ledger stays.
 

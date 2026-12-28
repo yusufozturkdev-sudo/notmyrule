@@ -86,14 +86,17 @@ The first replay had 2 false reports. A command that ended with `cd` to another 
 
 ## Does it ask about your own words?
 
-[`tests/test_own_rules.py`](../tests/test_own_rules.py) has 60 English and 40 Turkish rules, the kind people put into a `CLAUDE.md`. Each is said in 9 ways ("Remember this: ...", "Thanks, that works. ... Put that into CLAUDE.md please.") and written down in 7 styles: list mark, bold, code marks, capital letter, full stop.
+[`tests/test_own_rules.py`](../tests/test_own_rules.py) has 60 English and 40 Turkish rules, the kind people put into a `CLAUDE.md`. Each is said in 9 ways ("Remember this: ...", "Thanks, that works. ... Put that into CLAUDE.md please."), or together with four others as a list or in a code block, and written down in 7 styles: list mark, bold, code marks, capital letter, full stop.
 
 | | 0.1 and 0.2 | 0.3 |
 |---|---|---|
-| Needless questions about the person's own rule | 1,294 of 6,300 (20.5%) | 0 of 6,300 |
-| Same words, opposite meaning, not noticed | 0 of 1,035 | 0 of 1,035 |
+| Needless questions, one rule in the message | 1,294 of 6,300 (21%) | 0 of 6,300 |
+| Needless questions, five rules as a list | 2,566 of 3,500 (73%) | 0 of 3,500 |
+| Needless questions, five rules in a code block | 3,500 of 3,500 (100%) | 0 of 3,500 |
+| Same words, opposite meaning, not noticed | 0 of 2,185 | 0 of 2,185 |
+| Rules shown only to refuse them ("... No, don't add these."), taken for a yes | 39 of 138 (28%) | 0 of 138 |
 
-The sentences were made up for this test, by Claude, before the last fix. The first run with them still had 99 needless questions, all from one mistake: a Turkish "no" at the end of a bold line was not seen. If the agent changes your words and not only their looks, it still asks.
+The sentences were made up for this test, by Claude, before the last fixes, and the last fixes were made with them. So the zero says that these cases work, not that every sentence will. The first run still had 99 needless questions, because a Turkish "no" at the end of a bold line was not seen. The lists came from a later review: the build it looked at still asked about 24% of them, and about every code block. If the agent changes your words and not only their looks, it still asks.
 
 ## Speed
 
@@ -101,7 +104,7 @@ Time added to one shell command, both hooks together, median of 8, on the same m
 
 | | 0.2 | 0.3 |
 |---|---|---|
-| Nothing from outside was read yet | 0.34 to 0.36 s | 0.35 to 0.37 s |
-| After outside content was read | 0.54 to 0.58 s | 0.47 s |
+| Nothing from outside was read yet | 0.27 to 0.28 s | 0.29 to 0.31 s |
+| After outside content was read | 0.43 to 0.44 s | 0.37 to 0.38 s |
 
-About 0.08 s of that is Python starting twice.
+About 0.06 s of that is Python starting twice. On the same machine under load I also saw 0.35 and 0.47 s for 0.3. With 200 memory notes, the two hooks after outside content take about 0.6 s, and ten commands at the same time up to 3 s for the last one.
