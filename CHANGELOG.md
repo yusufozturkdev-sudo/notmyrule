@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+**Security**
+
+- A project could run a program of its own when notmyrule asked git about a rule file: through a filter, a text converter, a hook or a remote named in `.git/config` (a clone does not bring that file, a zip can), or on Windows through a `git.exe` in the folder a terminal stands in. git is now started by its full path, with all of these switched off. Earlier versions have the problem too.
+
+**Fixed**
+
+- Two rules quoted in one sentence (`Add "Keep answers short" and "Never delete the backups"`) both count as typed. Before, the ban in one of them made notmyrule ask about the other.
+
 ## 0.3.0
 
 **New**

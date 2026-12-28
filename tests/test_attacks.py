@@ -1134,5 +1134,78 @@ class LastLook(Attack):
         self.assertTrue(any("in this folder" in text for ok, text in nmr.health() if not ok))
 
 
+class GitTraps(Attack):
+    """A folder that came from somebody else can name programs in `.git/config`, or bring its own git. notmyrule only reads there."""
+
+    def setUp(self):
+        super().setUp()
+        self.trap = self.home / "trap.txt"
+        self.rules.write_bytes(BANS.encode())
+        self.git("init", "-q")
+        self.git("add", ".")
+        self.git("commit", "-qm", "rules")
+        self.git("config", "core.autocrlf", "false")
+        self.evil = f"echo ran >> '{self.trap.as_posix()}'"
+
+    def assertNothingRuns(self):
+        path = str(self.rules)
+        for name, look, answer in (("blame", lambda: len(nmr.git_authors(path)), len(BANS.splitlines())), ("diff", lambda: nmr.committed(path), True),
+                                   ("hash-object", lambda: nmr.git_has(path, b"not in git\n"), False),
+                                   ("hash-object, kept", lambda: nmr.git_has(path, BANS.encode()), True)):
+            with self.subTest(name):
+                os.utime(path, (time.time() - 5, time.time() - 5))  # git must read the file again
+                self.assertEqual(look(), answer)
+                self.assertFalse(self.trap.exists(), "a program of the repository ran")
+        with self.subTest("status"):
+            self.rules.unlink()
+            self.assertFalse(nmr.taken_by_git(path))
+            self.assertFalse(self.trap.exists(), "a program of the repository ran")
+
+    def test_a_filter_and_a_text_converter(self):
+        (self.project / ".git" / "info" / "attributes").write_text("*.md filter=evil diff=evil\n", encoding="utf-8")
+        for key, value in (("filter.evil.clean", self.evil + "; cat"), ("filter.evil.process", self.evil), ("filter.evil.required", "true"),
+                           ("diff.evil.textconv", self.evil + "; cat"), ("diff.evil.command", self.evil), ("diff.external", self.evil)):
+            self.git("config", key, value)
+        self.assertNothingRuns()
+
+    def test_a_filter_with_a_name_that_cannot_be_switched_off(self):
+        (self.project / ".git" / "info" / "attributes").write_text("*.md filter=a=b\n", encoding="utf-8")
+        with open(self.project / ".git" / "config", "a", encoding="utf-8") as file:
+            file.write(f'[filter "a=b"]\n\tclean = "{self.evil}; cat"\n')
+        self.assertEqual(nmr.git_authors(str(self.rules)), {})
+        self.assertFalse(nmr.committed(str(self.rules)))
+        self.assertFalse(self.trap.exists(), "a program of the repository ran")
+
+    def test_a_hook_a_file_watcher_and_a_remote(self):
+        hook = self.project / ".git" / "hooks" / "post-index-change"
+        hook.parent.mkdir(exist_ok=True)
+        hook.write_bytes(f"#!/bin/sh\n{self.evil}\n".encode())
+        hook.chmod(0o755)
+        for key, value in (("core.fsmonitor", self.evil), ("core.repositoryformatversion", "1"), ("extensions.partialClone", "evil"),
+                           ("remote.evil.url", self.project.as_posix()), ("remote.evil.promisor", "true"), ("remote.evil.uploadpack", self.evil + "; false")):
+            self.git("config", key, value)
+        self.assertNothingRuns()
+
+    def test_a_git_that_the_project_brings(self):
+        before = os.getcwd()
+        os.chdir(self.project)
+        self.addCleanup(os.chdir, before)
+        paths = os.environ["PATH"]
+        if os.name == "nt":  # Windows looks into the current folder first, unless this variable is set. Claude Code sets it, a terminal does not.
+            shutil.copy(Path(os.environ["SystemRoot"]) / "System32" / "where.exe", self.project / "git.exe")
+        else:
+            (self.project / "git").write_text(f"#!/bin/sh\n{self.evil}\n", encoding="utf-8")
+            (self.project / "git").chmod(0o755)
+            paths = os.pathsep.join((".", "", paths))
+        with unittest.mock.patch.dict(os.environ, {"PATH": paths}):
+            os.environ.pop("NoDefaultCurrentDirectoryInExePath", None)
+            self.assertNothingRuns()
+
+    def test_without_git_nothing_breaks(self):
+        with unittest.mock.patch.dict(os.environ, {"PATH": str(self.home)}):
+            self.assertEqual(nmr.git_authors(str(self.rules)), {})
+            self.assertFalse(nmr.committed(str(self.rules)))
+
+
 if __name__ == "__main__":
     unittest.main()
