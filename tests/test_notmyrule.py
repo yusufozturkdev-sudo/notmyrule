@@ -1422,7 +1422,7 @@ class Subagents(Case):
             "# Never do\n## Git\n- Force push\n# Style\n- Be brief\n": ["[Never do > Git] - Force push", "[Style] - Be brief"],
             "- Never:\n  - in production:\n    - drop tables\n": ["- Never:", "[Never:] - in production:", "[Never: > in production:] - drop tables"],
             "# Never do\n```\n# deploy helper\n```\n- Force push\n": ["[Never do] # deploy helper", "[Never do] - Force push"],
-            "# Rules\n## Never force push\n## Always test\n": ["Never force push", "Always test"],
+            "# Rules\n## Never force push\n## Always test\n": ["[Rules] Never force push", "[Rules] Always test"],
         }
         for text, wanted in cases.items():
             self.assertEqual([rule for rule, _ in nmr.with_context(text.splitlines())], wanted)

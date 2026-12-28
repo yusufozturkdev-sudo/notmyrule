@@ -70,4 +70,14 @@ All three mistakes are fixed in 0.3. After an undo, the agent is now told to ask
 
 ## How often does it ask?
 
-Replaying the hooks of 0.1 over 29 real past sessions of one developer (2,413 tool calls) gave 8 questions and 4 refused commands, all in 3 of the sessions. That is a simulation, and the refusals came from building this tool.
+I replayed the hooks of 0.3 over 35 of my real past sessions (4,890 tool calls, 605 prompts, copies of the files in a temporary folder):
+
+| | |
+|---|---|
+| Questions | 13, in 4 of the sessions |
+| Refused commands | 3, all from building this tool |
+| Reports about something that did not happen | 0 |
+
+All 13 questions were about real changes to rule files, skills or settings, in sessions that had read something from outside. This is a simulation: it cannot show what I would have answered.
+
+The first replay had 2 false reports. A command that ended with `cd` to another project made the skills of that project look new. That is fixed and has a test. One session had been started by another Claude session, and 0.3 saw that its first message was not typed by me.

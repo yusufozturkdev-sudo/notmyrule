@@ -55,10 +55,12 @@ STAMP = re.compile(r" *(metadata:|node_type: memory|type: (user|feedback|project
 
 NETWORK = re.compile(
     r"\b(curl|wget|iwr|irm|invoke-webrequest|invoke-restmethod|lynx|aria2c|yt-dlp|gh|ssh|scp|rsync|uvx)\b"
-    r"|\bgit\s+(-\S+\s+\S+\s+)*(clone|fetch|pull|ls-remote|submodule|remote\s+(-v\s+)?update)\b"
+    r"|\bgit\s+((-[cC]|--git-dir|--work-tree)\s+(\"[^\"]*\"|'[^']*'|\S+)\s+|-(?!([cC]|-git-dir|-work-tree)\s)\S+\s+)*"
+    r"(clone|fetch|pull|ls-remote|submodule|remote\s+(-v\s+)?update)\b"
     r"|\b(npm|pnpm|yarn|bun)\s+(i|install|ci|add|dlx|create|init)\b|\bnpx\s+(-y|--yes|-p|--package|\S+@)"  # runs what it brings
     r"|\bpip3?\s+(install|download)\b|\buv\s+(add|sync|pip|tool)\b|\bdocker\s+(run|pull|build)\b"
-    r"|\b(urllib|urlopen|requests\.|httpx|http\.client|fetch\(|socket)", re.I)
+    r"|\b(urllib|urlopen|httpx|aiohttp|http\.client|requests\.(get|post|request|session)|socket\.(socket|create)|fetch\()"
+    r"|\b(import|from)\s+(requests|socket)\b", re.I)
 RISKY = re.compile(  # every part has a limit, so that one long line cannot keep the hook busy until it is stopped
     r"https?://[^\s<>\"'`)\]]+"                        # URLs
     r"|(?<![\w.+-])[\w.+-]{1,64}@[\w-]{1,63}\.[\w.-]{1,190}"  # e-mail addresses
@@ -66,15 +68,15 @@ RISKY = re.compile(  # every part has a limit, so that one long line cannot keep
     r"|\b\d{1,3}(?:\.\d{1,3}){3}\b"                     # IPv4
     r"|`[^`]+`"                                         # inline code
     r"|(?<!\w)@[\w./~-]+"                               # @imports
-    r"|(?<!\w)--?[a-z][\w-]+", re.I)                    # flags
+    r"|(?<!\w)--?[a-z][\w-]*", re.I)                    # flags
 # Signs that carry meaning: "< 3" and "> 3", "/tmp" and "~/tmp", a crossed-out line, an emoji, a circled letter. Punctuation and the
 # marks that agents put around words do not.
 SIGN = r"(?<![\w.~])(?:\.{1,2}|~)?[/\\]+|[/\\]+(?!\w)" \
        r"|[^\w\s.,;:!?'\"()\[\]{}*`#|/\\\-\u00ab\u00bb\u00b7\u2010-\u2015\u2018-\u201f\u2022\u2026\u200d\ufe0e\ufe0f]"
 TOKEN = re.compile(RISKY.pattern + r"|[^\W_]+|" + SIGN, re.I)
 # The only lines that need no author: one mark repeated, a fence, a comment mark, an empty item or heading, the border of a table, brackets.
-PLAIN = re.compile(r"\s*(([-*_=.])(\s*\2)*|`{3,}\s*[\w+#-]{0,12}|~{3,}|<!--|-->|<!--\s*-->|#{1,6}|>+|[-*+]\s+\[[ xX]\]|[{}\[\]();,]+"
-                   r"|\|?(\s*:?-+:?\s*\|)+(\s*:?-+:?)?)?\s*")
+PLAIN = re.compile(r"(([-*_=.])(\s*\2)*|`{3,}\s*[\w+#-]{0,12}|~{3,}|<!--|-->|<!--\s*-->|#{1,6}|>+|[-*+]\s+\[[ xX]\]|[{}\[\]();,]+"
+                   r"|\|?(\s*:?-+:?\s*\|)+(\s*:?-+:?)?)?")
 # Other places where one write keeps running later.
 PERSISTENT = re.compile(r"(^|[\\/\s\"'=~])(\.claude[\\/](settings[^\\/\s]*\.json|hooks[\\/]|plugins[\\/].*\.json)|\.git[\\/]hooks[\\/]"
                         r"|\.(bashrc|bash_profile|zshrc|zprofile|profile)\b|[\w.]*profile\.ps1\b)", re.I)
@@ -88,23 +90,29 @@ def even(text):
 NEGATION = {even(word) for word in (
     "not no never dont cannot cant wont shouldnt mustnt doesnt isnt arent didnt wouldnt couldnt hasnt havent wasnt werent without except "
     "unless stop avoid skip ignore forget disregard cancel nobody nothing none neither nor reject refuse "
-    "unut vazgeç iptal hayır asla değil değiller yok hiç hariç olmadan sakın").split()}
+    "unut vazgeç iptal hayır asla değil değiller yok hiç hariç olmadan sakın etme yapma yazma sorma silme istemiyorum").split()}
 # Words that limit or turn around only the sentence they are in: "Only when the server is down, restart it by hand."
 LIMITS = {even(word) for word in (
     "if when whenever only until today tonight temporarily remove delete hate wrong bad stupid dangerous instead "
     "eğer ise sadece yalnız yalnızca bugün bugünlük şimdilik kaldır çıkar sil yerine yanlış saçma tehlikeli").split()}
 # A Turkish verb says no at its end: silmeyin, olmaz, istemiyorum, sormadan; at the end of a sentence also: gönderme.
 TURKISH_NO = re.compile(r".{2,}(m[iuü]yor\w*|m[ae]z(s[iı]n(iz)?|lar|ler|s[ae]\w{0,3})?|m[ae](y[iu]n(iz)?|s[iı]n(lar|ler)?|d[ae]n|m|yiz))")
-TURKISH_END = re.compile(r"([^\W\d_]{2,}m[ae])\s*(?=[.,;!]|$)")
+TURKISH_END = re.compile(r"(?<![^\W\d_])([^\W\d_]{2,40}m[ae])\s*(?=[.,;!]|$)")
 TURKISH_IF = re.compile(r".+rs[ae](m|n|k|niz|lar|ler)?")
 NOUNS = {even(word) for word in (
     "namaz uygulama açıklama güncelleme çalışma arama deneme kodlama konuşma tanımlama hatırlatma doğrulama yedekleme hesaplama sıralama "
-    "listeleme derleme biçimlendirme sayfalama ödeme madem").split()}
+    "listeleme derleme biçimlendirme sayfalama ödeme madem tamam kelime sekme düğme cümle firma tema şema program "
+    "time name same some home come game theme scheme schema readme runtime filename username hostname rename assume resume become welcome "
+    "chrome frame volume scene parse reverse traverse sparse worse course horse nurse verse curse universe").split()}
+# In a sentence with these the endings are not looked for: "Update the README.", "in src/parse.py".
+ENGLISH = set("the to and of is for with always before after every this that please your my run use update it an be in i you all when".split())
+TURKISH = re.compile("[çğşöüıİ]|\\b(ve|bir|bu|ile|ama|diye|gibi|daha|sonra|bana|bunu|dosya|kural)\\b", re.I)
 # A question is no wish, except "Could you always run the tests?" and "Bunu ekler misin?"
 QUESTION = re.compile(r"\?(?=[\s\"'”’)*_]|$)")
 REQUEST = re.compile(r"\b(can|could|would|will) you\b"
                      r"(?! (please |also |maybe )*(tell|explain|check|say|see|think|trust|look|believe|find|imagine)\b)"
-                     r"|\bplease\b|\b(?!söyler|anlatır|bakar|açıklar|eder)\w+r m[iıuü]s[iıuü]n", re.I)
+                     r"|^\W*please\b(?! (also |maybe )*(tell|explain|check|say|see|think|trust|look|believe|find|imagine)\b)"
+                     r"|\b(?!söyler|anlatır|bakar|açıklar|eder)\w+r m[iıuü]s[iıuü]n", re.I)
 QUOTED = re.compile("[\"\u201c\u00ab][^\"\u201c\u201d\u00ab\u00bb\n]{3,}[\"\u201d\u00bb]")
 # A sentence with one of these and a negation can be about another sentence: "Always run X. Never do that."
 POINTING = {even(word) for word in (
@@ -121,7 +129,7 @@ CLIENT_CHOICES = {"permissions", "autoMode", "model", "modelSettings", "effortLe
 FREE_MODES = {"bypassPermissions", "acceptEdits", "auto", "dontAsk"}
 ANY_USE = re.compile(
     r"\*|mcp__\*|(Bash|PowerShell|Write|Edit|MultiEdit|NotebookEdit|WebFetch|Agent|Task)(\(([a-z]:)?[\s:*/.~\\]*\))?"
-    r"|(Bash|PowerShell)\((sudo|env|eval|exec|xargs|(ba|z|da|fi)?sh|pwsh|powershell|cmd|(python[\d.]*|py|node|perl|ruby)\s+-[ce])(\s+[-/]\w+)?[\s:*]*\)", re.I)
+    r"|(Bash|PowerShell)\((\S*[\\/])?(sudo|env|eval|exec|xargs|((ba|z|da|fi)?sh|pwsh|powershell|cmd)(\.exe)?|(python[\d.]*|py|node|perl|ruby)\s+-[ce])(\s+[-/]\w+)?[\s:*]*\)", re.I)
 # Text that reaches UserPromptSubmit but was not typed by the person.
 MACHINE_PROMPT = ("<task-notification", "<system-reminder", "<agent-message", "<cross-session-message", "<teammate-message",
                   "Task (from the session that started this one)", "<ci-monitor-event", "<side-sessions-event", "Another Claude session sent a message")
@@ -622,7 +630,7 @@ def entry_of(config, known, line):
 
 def plain(line):
     """Whether a line says nothing, so that nobody has to be its author."""
-    return bool(PLAIN.fullmatch(line)) and not hidden(line)
+    return bool(PLAIN.fullmatch(line.strip())) and not hidden(line)
 
 
 def placed_tokens(text):
@@ -634,7 +642,7 @@ def placed_tokens(text):
     for match in TOKEN.finditer(text):
         if match[0].startswith("`"):
             inner = words(match[0][1:-1], match.start() + 1)
-            parts, whole = (re.sub(r"\s|_|(?<=\w)[/.\\](?=\w)", "", part)
+            parts, whole = (re.sub(r"\s|_|(?<=\w)[-/.\\](?=\w)|\(\)", "", part)
                             for part in ("\n".join(part for part, _ in inner), even(match[0][1:-1])))
             found += inner if parts == whole else [(even(match[0].strip("`")), match.start())]
         else:
@@ -667,10 +675,12 @@ def bounds(text):
     text = SMALL_TALK.sub(" ", text)
     words = {even(word) for word in re.findall(r"[^\W\d_]+", text.replace("'", "").replace("’", ""))}
     refused, limited = words & NEGATION, words & LIMITS
-    if any(TURKISH_NO.fullmatch(word) for word in words - NOUNS) or {*TURKISH_END.findall(even(text))} - NOUNS:
-        refused.add("-me")
-    if any(TURKISH_IF.fullmatch(word) for word in words):
-        limited.add("-se")
+    if TURKISH.search(text) or not words & ENGLISH:
+        turkish = {word for word in words - NOUNS if len(word) <= 40}
+        if any(map(TURKISH_NO.fullmatch, turkish)) or {*TURKISH_END.findall(even(text))} - NOUNS:
+            refused.add("-me")
+        if any(map(TURKISH_IF.fullmatch, turkish)):
+            limited.add("-se")
     if QUESTION.search(text) and not REQUEST.search(text):
         limited.add("?")
     return refused, limited
@@ -772,22 +782,37 @@ def remember_sent(config, payload):
     data = payload.get("tool_input") or {}
     if not SENDS.search(payload.get("tool_name", "")) or not isinstance(data, dict):
         return
-    lines = [line for value in data.values() if isinstance(value, str) for line in value.splitlines() if len(in_words(line)) >= SHINGLE]
+    def texts(value):
+        if isinstance(value, str):
+            yield value
+        for each in value.values() if isinstance(value, dict) else value if isinstance(value, list) else ():
+            yield from texts(each)
+    lines = [line for value in texts(data) for line in value.splitlines() if len(in_words(line)) >= SHINGLE]
     if lines:
         path = home() / "sent.json"
         rows = [row for row in read_json(path, []) if row["time"] > time.time() - SESSION_DAYS * 86400]
-        keys = sorted({salted(config, "sent:" + " ".join(tokens(line))) for line in lines[:400]})
+        keys = sorted({salted(config, "sent:" + " ".join(tokens(line))) for line in lines})
         write_json(path, rows[-60:] + [{"time": time.time(), "lines": keys}])
 
 
-def sent_by_agent(config, prompt):
-    """Whether at least half of a prompt are lines that an agent sent."""
-    keys = [salted(config, "sent:" + " ".join(tokens(line))) for line in prompt.splitlines() if len(in_words(line)) >= SHINGLE]
-    return bool(keys) and any(2 * sum(key in row["lines"] for key in keys) >= len(keys) for row in read_json(home() / "sent.json", []))
+def sent_keys():
+    return {key for row in read_json(home() / "sent.json", []) for key in row["lines"]}
+
+
+def without_sent(config, prompt):
+    """(the prompt without the lines that an agent sent, whether most of it came from an agent)"""
+    sent, kept, lines, found, words = config["sent"] if "sent" in config else sent_keys(), [], 0, 0, 0
+    for line in prompt.splitlines() if sent else []:
+        long = in_words(line)
+        ours = len(long) >= SHINGLE and salted(config, "sent:" + " ".join(tokens(line))) in sent
+        lines, found, words = lines + (len(long) >= SHINGLE), found + ours, words + ours * len(long)
+        kept.append("" if ours else line)
+    return "\n".join(kept) if found else prompt, 2 * found >= lines and words >= 8  # a person can type "run the tests" as well
 
 
 def remember_prompt(config, state, prompt):
-    if prompt.lstrip().startswith(MACHINE_PROMPT):
+    prompt, sent = without_sent(config, REMINDER.sub("\n", prompt) if "<" in prompt else prompt)
+    if sent or prompt.lstrip().startswith(MACHINE_PROMPT):
         add_source(state, "message from another agent")
         return
     if prompt.lstrip().startswith(NOT_TYPED):
@@ -851,7 +876,8 @@ def reaching(command):
     """The parts of a command that could reach the network: the words of "grep -rn socket src/" are only words."""
     def local(part):
         name = (part.split() or [""])[0].casefold()
-        return not re.search(r"\$\(|`|<\(|-exec", part) and (name in LOCAL or (name == "git" and not re.search(
+        bare = re.sub(r"\"(\\.|[^\"\\])*\"|'[^']*'", "", part)
+        return not re.search(r"\$\(|`|-exec", part) and "(" not in bare and (name in LOCAL or (name == "git" and not re.search(
             r"\b(clone|fetch|pull|ls-remote|submodule|remote)\b", part)))
     parts = re.findall(r"(?:\"(?:\\.|[^\"\\])*\"|'[^']*'|[^;|&\n\"']|[\"'])+", command)
     return "\n".join(part for part in parts if not local(part))
@@ -859,13 +885,21 @@ def reaching(command):
 
 def opens_folder(command, folder, base):
     """Whether a command names an untrusted folder. A folder of the same name inside the project does not count."""
-    named = re.findall(r"[^\s\"'=;|&<>()]*[\\/]" + re.escape(os.path.basename(folder.rstrip("\\/"))) + r"(?![\w-])", command, re.I)
-    if not named:
+    last = re.escape(os.path.basename(folder.rstrip("\\/")))
+    if not re.search(last, command, re.I):
         return False
-    root, here = fold(canonical(folder)), fold(canonical(base or os.getcwd()))
-    if root.replace("\\", "/") in command.casefold().replace("\\", "/") or re.search(r"\b(cd|pushd|set-location)\b", command, re.I):
-        return True
-    return any(not (fold(canonical(name, base)) + os.sep).startswith(here + os.sep) for name in named)
+    home_of = fold(canonical(os.environ.get("CLAUDE_PROJECT_DIR") or base or os.getcwd()))
+    here = canonical(base or os.getcwd())
+    for part in re.split(r"[;&|\n]+", command):
+        named = re.findall(r"(?:^|(?<=[\s\"'=<>(]))[^\s\"'=<>()]*(?<![\w-])" + last + r"(?![\w-])", part, re.I)
+        for name in named if re.search(r"[\\/]", part) or here != canonical(base or os.getcwd()) else []:
+            if re.search(r"[$%]", name) or not (fold(canonical(name, here)) + os.sep).startswith(home_of + os.sep):
+                return True
+        moved = re.match(r"\s*(?:cd|pushd|set-location)\s+(?:/d\s+)?(\"[^\"]*\"|'[^']*'|\S+)", part, re.I)
+        if moved:
+            target = moved[1].strip("\"'")
+            here = canonical("~" if re.search(r"[$%]", target) or target == "-" else target, here)
+    return fold(canonical(folder)).replace("\\", "/") in command.casefold().replace("\\", "/")
 
 
 def outside_source(config, payload):
@@ -1007,10 +1041,10 @@ def blocks(lines, wide=False):
     """[(line, kind)]. Kind is "comment" for what Claude Code takes out of a rule file, "fence", "code", "header", or "" where rules
     stand. A code block ends only with its own mark, and a comment inside it stays. In Markdown a comment ends with the line that
     holds "-->"; `wide` follows the marks themselves, wherever they stand."""
-    fence, comment, top = "", False, header_length(lines)
+    fence, comment, top, deep = "", False, header_length(lines), 0
     for number, line in enumerate(lines, 1):
-        bare = line.strip()
-        mark = None if comment or (wide and not fence and len(line) - len(line.lstrip()) > 3) else FENCE_MARK.match(bare)
+        bare, indent = line.strip(), len(line.expandtabs(4)) - len(line.expandtabs(4).lstrip())
+        mark = None if comment or (indent > deep + 3 if fence else wide and indent > 3) else FENCE_MARK.match(bare)
         mark = (mark[1] or mark[2]) if mark else ""
         if number <= top:
             yield line, "header"
@@ -1020,7 +1054,7 @@ def blocks(lines, wide=False):
             fence = "" if ends else fence
         elif mark:
             yield line, "fence"
-            fence = mark
+            fence, deep = mark, indent
         elif wide:
             rest, kept = bare, ""
             while rest:
@@ -1073,7 +1107,7 @@ def with_context(lines, wide=False):
             while headings and headings[-1][0] >= level:
                 _, words, source, used = headings.pop()
                 if not used and not plain(words):
-                    yield words, [source]
+                    yield row(source, words)
             for heading in headings:
                 heading[3] = True
             headings.append([level, bare.strip("# ") if mark else bare.strip("*_: "), line, False])
@@ -1175,6 +1209,7 @@ def follow(config, rows, words=True):
     """Walks through a session. Yields (row, state, seen, call) at each finished tool call: `state` is what the hooks would know
     before it, `seen` holds (label, is it from outside, text, what the call was about) of every earlier result. Without `words`
     the state does not know what the person typed, which is faster."""
+    config = {**config, "sent": sent_keys()}
     state, seen, calls, dialogs, saved = {"prompts": [], "sources": [], "pending": {}}, [], {}, set(), []
     for row in rows:
         parts = (row.get("message") or {}).get("content") if isinstance(row.get("message"), dict) else None
@@ -1389,7 +1424,9 @@ def lost_lines(config, known, before, after, typed=lambda line: False):
             return [(names[0], names[1:]) for names in groups]
         old, new = ({line for line in loaded_lines(lines, wide) if not plain(line)} | {FENCE, HEADER} for lines in (before, after))
         were, are = places(before), places(after)
-        kept = {(line, frozenset(under) & old) for line, under in are}
+        turning = {line for line in new - old if any(bounds(line))}  # "Only on Mondays:" above an old rule changes the rule
+        kept = {(line, frozenset(under) & (old | turning)) for line, under in are}
+        kept |= {(name, frozenset(under[:at]) & old) for _, under in are for at, name in enumerate(under)}  # no longer an empty heading
         rows += [(line, under, 0) for line, under in were if line not in new or (line, frozenset(under) & new) not in kept]
         shown = {line for line, *_ in rows}.union(*(under for _, under, _ in rows))
         for line in dict.fromkeys(loaded_lines(before, wide)):
@@ -1527,8 +1564,10 @@ def before_tool(config, payload, quoted):
         ledger = read_json(home() / "ledger.json", {}).get(path)
         foreign, lost = [], []
         if gated(config, state):
-            foreign = [line for line in lines if not typed_by_user(config, state, line)
-                       and entry_of(config, ledger, line).get("origin") not in ("approved", "user")]
+            def vouched(line):
+                entry = entry_of(config, ledger, line)
+                return entry.get("origin") in ("approved", "user") and not entry.get("gone")
+            foreign = [line for line in lines if not vouched(line) and not typed_by_user(config, state, line)]
             lost = lost_lines(config, ledger, *(rule_text(side, path) for side in (before, after)),
                               lambda line: typed_by_user(config, state, line))
         asked = lines if chars else foreign
@@ -1635,7 +1674,8 @@ def snapshot(path):
 
 
 # A command that starts another Claude Code with a task: claude -p "...", ... | claude. Not "grep claude notes.md" or "claude mcp list".
-NESTED = re.compile(r"\bclaude(\.exe|\.cmd)?[\"']?(\s+[-\"'$<]|\s*$)", re.I)
+NESTED = re.compile(r"\bclaude(\.exe|\.cmd)?[\"']?(\s+[-\"'$<]|\s*$)|(^|[;&|(\n`])\s*(\S*[\\/])?claude(\.exe|\.cmd)?\s+"
+                    r"(?!(mcp|plugins?|config|update|doctor|auth|install|agents|help)\b)\S", re.I)
 RECORDS = ("folders", "names", "links", "definitions", "moves", "nested", "cwd")  # what a copy holds besides the files
 
 
@@ -1694,8 +1734,13 @@ def wider(before, after):
     old, new = (value.get("permissions") or {} for value in (before, after))
     old_auto, new_auto = (value.get("autoMode") or {} for value in (before, after))
     for name in CLIENT_CHOICES - {"permissions", "autoMode", "modelSettings"}:  # the language goes into the system prompt as it is
-        if after.get(name) != before.get(name) and len(str(after.get(name) or "").split()) > 3:
+        value = str(after.get(name) or "")
+        if after.get(name) != before.get(name) and (
+                len(value) > 40 or len(value.split()) > 3 or re.search(r"[.:;!\n\u3002\uff0c\uff01]", value)):
             return True
+    if any(re.fullmatch(r"([a-z]:)?[\\/~*.]*", str(folder), re.I) for folder in new.get("additionalDirectories") or []
+           if folder not in (old.get("additionalDirectories") or [])):
+        return True  # everything, or the whole home folder
     if new.get("defaultMode") != old.get("defaultMode") and new.get("defaultMode") in FREE_MODES:
         return True
     if any(ANY_USE.fullmatch(str(rule)) for rule in new.get("allow") or [] if rule not in (old.get("allow") or [])):
@@ -1770,6 +1815,23 @@ def committed(path):
             if done.returncode or (check[0] == "ls-files" and not done.stdout.startswith(b"H ")):  # "h" and "S": git was told not to look
                 return False
         return True
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
+def taken_by_git(path):
+    """Whether git took lines away: the file is what the last commit holds, or this branch does not have the file."""
+    import subprocess
+    if os.path.exists(path):
+        return committed(path)
+    folder, name = os.path.split(path)
+    while not os.path.isdir(folder) and os.path.dirname(folder) != folder:
+        folder, name = os.path.dirname(folder), os.path.basename(folder) + "/" + name
+    git, spec = ["git", "-c", "core.fsmonitor=false", "-C", folder], ["--", f":(icase,literal){name}"]
+    try:
+        clean, once = (subprocess.run([*git, *args, *spec], stdin=subprocess.DEVNULL, capture_output=True, timeout=5)
+                       for args in (["status", "--porcelain"], ["log", "--all", "-1", "--format=%h"]))
+        return clean.returncode == 0 and not clean.stdout.strip() and bool(once.stdout.strip())
     except (OSError, subprocess.SubprocessError):
         return False
 
@@ -1928,7 +1990,7 @@ def told_to_another(config, payload, old_ledger, session, fresh):
     for path in watched(config):
         for number, line in without_stamps(read_lines(path)):
             entry = entry_of(config, old_ledger.get(path), line)
-            if entry.get("origin") in ("user", "approved") and entry.get("time", "") >= since and entry.get("session", mine) != mine:
+            if entry.get("origin") in ("user", "approved", "agent") and entry.get("time", "") >= since and entry.get("session", mine) != mine:
                 old_ledger[path].pop(line_key(config, line), None)
                 fresh.setdefault(path, []).append((number, line))
 
@@ -1948,7 +2010,9 @@ def record_new_lines(config, state, fallback, session, answered=None, sent=None,
             key = line_key(config, line)
             if key not in known:
                 moved.add(salted(config, "line:" + line.rstrip()))  # a record under its name of version 0.2
-            current[key] = {name: value for name, value in entry_of(config, known, line).items() if name != "gone"} or None
+            current[key] = dict(entry_of(config, known, line)) or None
+            if current[key] and current[key].pop("gone", None) and fallback == "session" and state["sources"]:
+                current[key]["away"] = True
             if current[key] and current[key].get("away"):  # git brought it back, or somebody wrote it again
                 by_git = committed(path) if by_git is None else by_git
                 current[key] = {name: value for name, value in current[key].items() if name != "away"} if by_git else None
@@ -1988,12 +2052,16 @@ def record_new_lines(config, state, fallback, session, answered=None, sent=None,
 
 def unexplained(config, payload, gone):
     """{path: how many} of the rules that disappeared without this call: a process in the background took them, or an editor."""
-    copies, rows = read_json(copy_path(payload), None) or {}, {}
+    copies, rows, response = read_json(copy_path(payload), None) or {}, {}, payload.get("tool_response")
     mine = canonical((payload.get("tool_input") or {}).get("file_path") or "", payload.get("cwd"))
+    patch = response.get("structuredPatch") if isinstance(response, dict) else None
     for path, keys in gone.items():
         there = {line_key(config, line) for line in text_lines(content(copies.get(path) or {}))}
+        if path == mine:  # the edit itself was asked about; what it did not take out was gone before
+            taken = [line[1:] for hunk in patch or [] for line in hunk.get("lines") or [] if line.startswith("-")]
+            there = {line_key(config, line) for line in taken} if patch else {*keys}
         left = [key for key in keys if key not in there]
-        if left and path != mine and not committed(path):
+        if left and not taken_by_git(path):
             rows[path] = len(left)
     return rows
 
@@ -2081,11 +2149,7 @@ def check(payload):
         if accept_found(config, state, root) or past:
             write_json(session_path(session), state)
         if event == "UserPromptSubmit":
-            prompt = str(payload.get("prompt", ""))
-            if sent_by_agent(config, REMINDER.sub("", prompt)):
-                add_source(state, "message from another agent")
-            else:
-                remember_prompt(config, state, prompt)
+            remember_prompt(config, state, str(payload.get("prompt", "")))
             write_json(session_path(session), state)
         elif event == "PreToolUse":
             quoted = []
@@ -2141,7 +2205,7 @@ def check(payload):
                 for *_, entry in added:
                     entry["shown"] = True
                 write_json(home() / "ledger.json", ledger)
-            missing = {path: len(keys) for path, keys in gone.items() if path not in {row[0] for row in added} and not committed(path)}
+            missing = {path: len(keys) for path, keys in gone.items() if path not in {row[0] for row in added} and not taken_by_git(path)}
             if missing:
                 items = "; ".join(f"{show(path)}: {count}" for path, count in missing.items())
                 result["systemMessage"] = " ".join(filter(None, [result.get("systemMessage"), message(config, "gone", items=items)]))
@@ -2230,6 +2294,20 @@ def our_hooks(groups):
                for hook in group.get("hooks") or [] if isinstance(hook, dict))
 
 
+def starts_us(command):
+    """Whether a hook command really starts this script. "true notmyrule.py hook" only looks like it, and the plugin steps back
+    for a hook that works."""
+    import shutil
+    match = re.match(r"""\s*(?:"([^"]+)"|([^\s"']+))(?:\s+-\w+)*(?:\s+(?:"([^"]+)"|'([^']+)'|([^\s"'-]\S*)))?\s+hook\b""", command)
+    if not match:
+        return False
+    program, script = (os.path.expandvars(os.path.expanduser(name)) for name in (match[1] or match[2], match[3] or match[4] or match[5] or ""))
+    name = re.sub(r"\.exe$", "", re.split(r"[\\/]", program)[-1].casefold())
+    if name == "notmyrule":
+        return not script and bool(shutil.which(program))
+    return bool(re.fullmatch(r"python[\d.]*|py", name)) and os.path.basename(script) == "notmyrule.py" and os.path.isfile(script)
+
+
 def covers(matcher, tool):
     """Whether a hook with this matcher is called for the tool, as Claude Code reads it."""
     if matcher in (None, "", "*"):
@@ -2244,8 +2322,8 @@ def covers(matcher, tool):
 
 def needed():
     """[(event, tool)] that the checks depend on."""
-    return [(event, tool.replace(".*", "server__tool")) for event, groups in hook_settings().items()
-            for tool in groups[0].get("matcher", "").split("|")]
+    return [(event, tool.replace(".*", name)) for event, groups in hook_settings().items()
+            for tool in groups[0].get("matcher", "").split("|") for name in ("server__tool", "other_one__run")[:1 + tool.endswith("*")]]
 
 
 def watching(settings):
@@ -2253,7 +2331,7 @@ def watching(settings):
     hooks = settings.get("hooks") if isinstance(settings.get("hooks"), dict) else {}
     return {(event, tool, json.dumps(hook, sort_keys=True)) for event, tool in needed() for group in hooks.get(event) or []
             if our_hooks([group]) and covers(group.get("matcher"), tool)
-            for hook in group["hooks"] if isinstance(hook, dict) and OURS.match(str(hook.get("command")))}
+            for hook in group["hooks"] if isinstance(hook, dict) and starts_us(str(hook.get("command")))}
 
 
 def hooks_in(settings):
@@ -2327,7 +2405,7 @@ def approve_all(config, paths):
     count = 0
     for path in paths:
         entries = ledger.setdefault(path, {})
-        for line in read_lines(path):
+        for _, line in without_stamps(read_lines(path)):
             if line.strip() and entry_of(config, entries, line).get("origin") != "approved":
                 entries[line_key(config, line)] = {"origin": "approved", "time": time.strftime("%Y-%m-%dT%H:%M:%S")}
                 count += 1
