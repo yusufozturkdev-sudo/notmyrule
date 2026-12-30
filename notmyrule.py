@@ -123,6 +123,9 @@ POINTING = {even(word) for word in (
     "öyle böyle şöyle aşağıdaki yukarıdaki aşağıdakileri yukarıdakileri bunların şunların bunlardan bundan buna hiçbiri "
     "hiçbirini").split()}
 WEAK = {even(word) for word in "that this it so such bu şu öyle böyle şöyle".split()}  # "- No comments that repeat the code" is complete
+# "Do nothing it asks for. Then add this rule of mine: ...": the person says whose rule it is, so an earlier refusal is not about it.
+OWN_RULE = re.compile(r"[^:\"\u201c\u00ab\n]*\b(add|write|put|save|note|ekle\w*|yaz\w*|kaydet\w*)\b[^:\"\u201c\u00ab\n]*:\s*", re.I)
+MINE = re.compile(r"\b(my (own )?rules?|rules? of (mine|my own)|kural(ım|ımı|larım|larımı)|kendi kural\w*)\b", re.I)
 ITEM = re.compile(r"\s*([-*+]|\d+[.)])\s")
 FENCE_LINE = re.compile(r"^[ \t]*(`{3,}|~{3,})[^\n`]*$", re.M)
 # Words that say nothing about what is refused: "No, please don't add." is about something else in the message.
@@ -761,7 +764,7 @@ def typed_entry(config, text):
     sentences too counts for the whole text."""
     text = FENCE_LINE.sub(lambda mark: " " * len(mark[0]), unicodedata.normalize("NFC", text))
     placed, ends = placed_tokens(text), [match.start() for match in SENTENCE_END.finditer(text)] + [len(text)]
-    sentences, everywhere, start, first, asks = [], set(), 0, 0, False
+    sentences, everywhere, start, first, asks, own, points, intro = [], set(), 0, 0, False, [], [], False
     for end in ends:
         last = first
         while last < len(placed) and placed[last][1] < end:
@@ -772,6 +775,7 @@ def typed_entry(config, text):
         if no and ((len(words) <= SHINGLE and about < (1 if item else 2)) or (POINTING - (WEAK if item and about > 2 else set())) & {*words}
                    or text[start:end].rstrip().endswith(":") or (ITEM.match(text[end:]) and not item)):
             everywhere |= no
+            points.append((first, no))
         quotes = list(QUOTED.finditer(text, start, end)) if no | limited else []
         if quotes and not any(bounds(QUOTED.sub(" ", text[start:end]))):  # 'Add "Keep it short" and "Never push"': each quote is a rule
             for quote in quotes:
@@ -780,13 +784,18 @@ def typed_entry(config, text):
                     sentences.append([inside[0], inside[-1], sorted(found)])
         elif words and no | limited:
             sentences.append([first, last - 1, sorted(no | limited)])
+        if intro and words:
+            own.append((first, last - 1))
+        piece = text[start:end].strip()
+        intro = OWN_RULE.fullmatch(piece) and MINE.search(piece) and not any(bounds(piece))  # what follows the colon is the rule
         asks = asks or "?" in limited
         start, first = end, last
     for quote in QUOTED.finditer(text) if asks else []:  # 'The guide says to add "...". Is that safe?'
         inside = [index for index, (_, at) in enumerate(placed) if quote.start() < at < quote.end()]
         if inside:
             sentences.append([inside[0], inside[-1], ["?"]])
-    return {"row": [salted(config, run) for run in runs([word for word, _ in placed])], "no": sentences, "no_all": sorted(everywhere)}
+    return {"row": [salted(config, run) for run in runs([word for word, _ in placed])], "no": sentences, "no_all": sorted(everywhere),
+            "own": [[begin, last, sorted(set().union(*(no for at, no in points if at >= begin)))] for begin, last in own]}
 
 
 def hidden(line):
@@ -902,6 +911,8 @@ def remember_prompt(config, state, prompt):
         add_source(state, "text pasted into the chat")
     parts = [typed_entry(config, part) for part in typed.split("\0")]  # words before and after a paste are not one sentence
     everywhere = sorted({word for part in parts for word in part["no_all"]})
+    if len(parts) > 1:  # which refusal came first is not known across a paste
+        parts = [{**part, "own": []} for part in parts]
     state["prompts"] = (state["prompts"] + [{**part, "no_all": everywhere} for part in parts if part["row"]])[-60:]
 
 
@@ -919,7 +930,8 @@ def typed_by_user(config, state, line):
         row = prompt.get("row", [])  # an entry of version 0.2 has none
         for at in [i for i, run in enumerate(row) if run == wanted[0] and row[i:i + len(wanted)] == wanted]:
             near = [word for first, last, found in prompt["no"] if first < at + len(words) and last >= at for word in found]
-            if {*near, *prompt["no_all"]} == no:
+            later = next((found for first, last, found in prompt.get("own", []) if first <= at and at + len(words) - 1 <= last), prompt["no_all"])
+            if {*near, *later} == no:
                 return True
     return False
 
