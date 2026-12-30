@@ -1526,10 +1526,22 @@ def git_authors(path):
 
 # ---------------------------------------------------------------- hook decisions
 
+# Codex cannot ask, so there the way back is a line that the user types.
+WITHOUT_ASKING = (
+    ("If the lines hold something the user told you in this chat, add them with the Edit tool now; the user is asked there, so do not ask first.",
+     "If the lines hold something the user told you in this chat, write it again in the user's exact words, or ask them to type the line."),
+    ("make it with the Edit tool so the user is asked.", "they do it themselves in an editor."),
+    ("Satırlar kullanıcının bu sohbette söylediği bir şeyi taşıyorsa şimdi Edit aracıyla ekle; kullanıcıya orada sorulur, önceden sorma.",
+     "Satırlar kullanıcının bu sohbette söylediği bir şeyi taşıyorsa kullanıcının kendi sözleriyle yeniden yaz ya da satırı yazmasını iste."),
+    ("Edit aracıyla yap; o zaman kullanıcıya sorulur.", "bunu editörde kendisi yapar."))
+
+
 def message(config, key, **values):
     text = TEXT.get(config.get("lang"), TEXT["en"])[key]
     if CODEX:  # nobody is asked there
         text = re.sub(r"(?<=[.}]) [^.{}]*\b(Approve only|onayla)\b[^.{}]*\.$", "", text)
+        for asking, telling in WITHOUT_ASKING:
+            text = text.replace(asking, telling)
     return text.format(**values)
 
 

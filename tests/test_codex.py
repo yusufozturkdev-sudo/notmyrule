@@ -167,6 +167,15 @@ class Installing(Codex):
         done = subprocess.run(["powershell", "-NoProfile", "-Command", command], input=json.dumps(payload).encode(), capture_output=True, env=self.env)
         self.assertEqual(self.verdict(json.loads(done.stdout)), "deny")
 
+    def test_no_message_promises_a_question(self):
+        self.addCleanup(setattr, nmr, "CODEX", False)
+        nmr.CODEX = True
+        for lang, texts in nmr.TEXT.items():
+            for key in texts:
+                with self.subTest(lang=lang, key=key):
+                    words = nmr.message({"lang": lang}, key, **dict.fromkeys(nmr.re.findall(r"{(\w+)}", texts[key]), "x"))
+                    self.assertNotRegex(words, "Edit tool|user is asked|Approve only|Edit arac|kullanıcıya (orada )?sorulur|onayla\\.")
+
     def test_no_answer_uses_a_field_codex_refuses(self):
         self.append(FOREIGN, self.agents)
         for result in (self.event("SessionStart", source="startup"), self.add(FOREIGN), self.event("SubagentStart", agent_type="x", agent_id="1")):
