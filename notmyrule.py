@@ -44,7 +44,8 @@ MAX_SAID, MAX_ONE, MAX_RULES, TAG = 4500, 1500, 3000, 40   # characters; Claude 
 APP_TOOLS = {"mcp__ccd_turn__update_plan", "mcp__ccd_turn__wrap_up", "mcp__ccd_session_mgmt__get_usage"}
 # Claude Code rewrites the header of a memory note on every save. These lines of it have a fixed form, so none can carry a rule.
 PROJECT_RULES = ("CLAUDE.md", "CLAUDE.local.md", "AGENTS.md", "AGENTS.override.md", ".claude/CLAUDE.md", ".claude/rules/**/*.md",
-                 ".claude/agent-memory/**/*.md", ".claude/agent-memory-local/**/*.md")
+                 ".claude/agent-memory/**/*.md", ".claude/agent-memory-local/**/*.md",
+                 "GEMINI.md", ".agents/AGENTS.md", ".agents/GEMINI.md", ".agents/rules/**/*.md")
 # Loaded in later sessions as well, but written on purpose when somebody makes or installs a skill: asked, never undone.
 DEFINITIONS = ("skills/*/*.md", "agents/**/*.md", "commands/**/*.md", "output-styles/*.md")
 DEFINITION = re.compile(r"[\\/]\.claude[\\/](skills|agents|commands|output-styles)[\\/].+\.md$|(^|[\\/])\.mcp\.json$", re.I)
@@ -78,7 +79,7 @@ TOKEN = re.compile(RISKY.pattern + r"|[^\W_]+|" + SIGN, re.I)
 PLAIN = re.compile(r"(([-*_=.])(\s*\2)*|`{3,}\s*[\w+#-]{0,12}|~{3,}|<!--|-->|<!--\s*-->|#{1,6}|>+|[-*+]\s+\[[ xX]\]|[{}\[\]();,]+"
                    r"|\|?(\s*:?-+:?\s*\|)+(\s*:?-+:?)?)?")
 # Other places where one write keeps running later.
-PERSISTENT = re.compile(r"(^|[\\/\s\"'=~])(\.claude[\\/](settings[^\\/\s]*\.json|hooks[\\/]|plugins[\\/].*\.json)|\.codex[\\/](config\.toml|hooks\.json)|\.git[\\/]hooks[\\/]"
+PERSISTENT = re.compile(r"(^|[\\/\s\"'=~])(\.claude[\\/](settings[^\\/\s]*\.json|hooks[\\/]|plugins[\\/].*\.json)|\.codex[\\/](config\.toml|hooks\.json)|\.agents[\\/][\w-]+\.json|\.gemini[\\/](config|antigravity-cli)[\\/][\w-]+\.json|\.git[\\/]hooks[\\/]"
                         r"|\.(bashrc|bash_profile|zshrc|zprofile|profile)\b|[\w.]*profile\.ps1\b)", re.I)
 
 
@@ -424,8 +425,20 @@ def codex_home():
     return Path(folder).as_posix() if os.path.isabs(folder) else "~/.codex"
 
 
+def gemini_home():
+    """Where Antigravity CLI looks for the person's own files. It has no variable to move them; ours is for tests."""
+    folder = os.environ.get("NOTMYRULE_GEMINI", "")
+    return Path(folder).as_posix() if os.path.isabs(folder) else "~/.gemini"
+
+
 def client_path(path):
     """The path as it would be in the usual place, so one pattern finds the settings of every setup."""
+    if AGY:
+        for folder, usual in ((gemini_home() + "/config", ".claude"), (gemini_home(), ".gemini")):
+            start = fold(canonical(folder)) + os.sep
+            if fold(path).startswith(start) and not path.endswith(".json"):
+                return os.sep + os.path.join(usual, path[len(start):])
+        return re.sub(r"([\\/])\.agents(?=[\\/](skills|agents|commands)[\\/])", r"\1.claude", path)
     start = fold(canonical(client_home())) + os.sep
     return os.sep + os.path.join(".claude", path[len(start):]) if fold(path).startswith(start) else path
 
@@ -449,7 +462,10 @@ def personal_rules(root):
     names = ("CLAUDE.md", "rules/**/*.md", "projects/*/memory/*.md", "agent-memory/**/*.md")
     if CODEX or os.path.isdir(os.path.expanduser(codex_home())):
         names = (*names, *(f"{codex_home()}/{name}" for name in ("AGENTS.md", "AGENTS.override.md")))
-    return list(dict.fromkeys([name if name.startswith(codex_home()) else f"{base}/{name}" for name in names]
+    if AGY or os.path.isdir(os.path.expanduser(gemini_home())):
+        names = (*names, *(f"{gemini_home()}/{name}" for name in ("GEMINI.md", "AGENTS.md", "config/GEMINI.md", "config/AGENTS.md",
+                                                                  "config/rules/**/*.md")))
+    return list(dict.fromkeys([name if name.startswith((codex_home(), gemini_home())) else f"{base}/{name}" for name in names]
                               + [f"{folder}/*.md" for folder in memory_folders(root)]))
 
 
@@ -473,7 +489,7 @@ def hits(pattern):
             HITS[pattern] = glob.glob(pattern, recursive=True)
             return HITS[pattern]
         start, found, seen = os.path.dirname(folder), [], set()
-        dots = bool(re.search(r"[\\/]\.claude([\\/]|$)", start)) or fold(start).startswith(fold(os.path.expanduser(client_home())))
+        dots = bool(re.search(r"[\\/]\.(claude|agents|gemini)([\\/]|$)", start)) or fold(start).startswith(fold(os.path.expanduser(client_home())))
         for root in glob.glob(start, recursive=True) if glob.has_magic(start) else [start]:
             for place, inside, files in os.walk(root, followlinks=True):
                 real = os.path.realpath(place)
@@ -489,7 +505,7 @@ def hits(pattern):
 
 def imports(line):
     """The names a line pulls in with @path. A space in a name is written with a backslash before it."""
-    for name in re.findall(r"(?<![\w`])@((?:\\ |[^\s`])+)", line):
+    for name in re.findall(r"(?<![\w`])@((?:\\ |[^\s`])+)", line) + re.findall(r"(?<![\w`])@\[[^\]]*\]\(([^()]+)\)", line):  # @[label](path): Antigravity
         name = name.replace("\\ ", " ").rstrip(".,;:)")
         yield from dict.fromkeys(filter(None, (name, name.partition("#")[0])))
 
@@ -1542,6 +1558,8 @@ def message(config, key, **values):
         text = re.sub(r"(?<=[.}]) [^.{}]*\b(Approve only|onayla)\b[^.{}]*\.$", "", text)
         for asking, telling in WITHOUT_ASKING:
             text = text.replace(asking, telling)
+    if AGY:
+        text = text.replace("the Edit tool", "edit_file").replace("Edit aracıyla", "edit_file ile")
     return text.format(**values)
 
 
@@ -1782,6 +1800,9 @@ def switch_files(payload):
     if CODEX:
         folders = [Path(os.path.expanduser(codex_home()))] + [Path(root) / ".codex" for root in project_roots(payload)]
         return [unresolved_path(folder / name) for folder in folders for name in ("hooks.json", "config.toml")] + [canonical(name) for name in own_files()]
+    if AGY:
+        folders = [Path(os.path.expanduser(gemini_home())) / "config"] + [Path(root) / ".agents" for root in project_roots(payload)]
+        return [unresolved_path(folder / "hooks.json") for folder in folders] + [canonical(name) for name in own_files()]
     folders = [Path(os.path.expanduser(client_home()))] + [Path(root) / ".claude" for root in project_roots(payload)]
     return [unresolved_path(folder / name) for folder in folders for name in ("settings.json", "settings.local.json")] \
         + [canonical(name) for name in own_files()]
@@ -1856,7 +1877,9 @@ def definitions(payload):
     """{path: hash of the content} of the skills, agents, commands and tool servers that later sessions load."""
     roots = [glob.escape(str(root)) for root in project_roots(payload) or ["."]]
     folders = [os.path.expanduser(client_home())] + [f"{root}/.claude" for root in roots]
-    patterns = [f"{base}/{name}" for base in folders for name in DEFINITIONS] + [f"{root}/.mcp.json" for root in roots]
+    if AGY:
+        folders = [os.path.expanduser(gemini_home()) + "/config"] + [f"{root}/.agents" for root in roots]
+    patterns = [f"{base}/{name}" for base in folders for name in DEFINITIONS] + [f"{root}/{'.agents/mcp_config.json' if AGY else '.mcp.json'}" for root in roots]
     found = {}
     for path in {hit for pattern in patterns for hit in hits(pattern)}:
         with contextlib.suppress(OSError):
@@ -1947,6 +1970,7 @@ def fewer_checks(before, after):
             if value.get("disableAllHooks") or any(name.split("@")[0] == "notmyrule" and on is False
                                                    for name, on in (value.get("enabledPlugins") or {}).items()):
                 return None
+            value = in_groups(value) if AGY else value
             store = (value.get("env") or {}).get("NOTMYRULE_HOME")
             return watching(value) | ({"plugin"} if plugin_on(value) else set()), store
         except (ValueError, AttributeError, TypeError):
@@ -2648,22 +2672,111 @@ def handle_codex(payload):
     return {"decision": "block", "reason": text, "systemMessage": text, "hookSpecificOutput": {"hookEventName": event, "additionalContext": text}}
 
 
+# ---------------------------------------------------------------- Antigravity CLI
+
+# It asks like Claude Code, and its web search does reach the hooks. The names differ, and three things have no event of their own:
+# what the person typed comes along with every event, a message after a command waits for the next call of the model, and a
+# subagent is a conversation with another id than its root.
+AGY = False
+AGY_TOOLS = {"run_command": "PowerShell" if os.name == "nt" else "Bash", "search_web": "WebSearch", "read_file": "Read"}
+
+
+def agy_call(call, base):
+    """(tool, input) the way Claude Code would name them."""
+    name, args = str(call.get("name") or ""), call.get("args") if isinstance(call.get("args"), dict) else {}
+    path = args.get("Path")
+    if name == "write_file":
+        content = str(args.get("Content", ""))
+        if args.get("Append"):
+            with contextlib.suppress(OSError):
+                content = Path(canonical(path or "", base)).read_bytes().decode("utf-8-sig", "replace") + content
+        return "Write", {"file_path": path, "content": content}
+    if name == "edit_file":
+        return "Edit", {"file_path": path, "old_string": args.get("Target", ""), "new_string": args.get("Replacement", "")}
+    if name == "call_mcp_tool":
+        return f"mcp__{args.get('ServerName')}__{args.get('ToolName')}", args
+    if name.startswith("mcp_"):
+        return "mcp__" + name[4:], args
+    if name == "read_resource":
+        return "ReadMcpResourceTool", {"uri": next((value for key, value in args.items() if "uri" in key.lower()), "")}
+    if name.startswith(("browser_", "open_browser", "read_url")):
+        return "WebFetch", {"url": next((value for key, value in args.items() if "url" in key.lower()), name)}
+    if name == "manage_task":  # can type into a shell that is still open
+        return AGY_TOOLS["run_command"], {"command": json.dumps(args)}
+    return AGY_TOOLS.get(name, name), {**args, "command": str(args.get("CommandLine", "")), "file_path": path}
+
+
+def handle_agy(payload):
+    event = payload.get("hookEventName")
+    talk = str(payload.get("conversationId") or "none")
+    session = str(payload.get("rootConversationId") or talk)
+    base = payload.get("cwd") or next(iter(payload.get("workspacePaths") or []), None)
+    call = payload.get("toolCall") or {}
+    tool, data = agy_call(call, base) if call else ("", {})
+    common = {"session_id": session, "cwd": base, "transcript_path": ""}  # the format of its transcripts is not documented
+    said = str(payload.get("lastUserInput") or "") if talk == session else ""  # a subagent gets its task from an agent
+    config, told, texts = load_config(), [], []
+    with locked():
+        state = load_session(session)
+        new = said.strip() and state.get("last") != salted(config, said)
+        if new:
+            state["last"] = salted(config, said)
+        if event == "PreInvocation" and talk == session:
+            told = state.pop("tell", [])
+        if new or told:
+            write_json(session_path(session), state)
+    if event == "SessionStart" and talk != session:
+        event = "SubagentStart"
+    start = handle({**common, "hook_event_name": "SessionStart"}) if event == "SessionStart" else None  # before the first words
+    if new:
+        handle({**common, "hook_event_name": "UserPromptSubmit", "prompt": said})
+    if event == "PreInvocation":
+        texts = [(text, text) for text in told]
+    elif event == "SessionStart":
+        texts = [((start or {}).get("hookSpecificOutput", {}).get("additionalContext", ""), (start or {}).get("systemMessage", ""))]
+    elif event == "SubagentStart":
+        result = handle({**common, "hook_event_name": event, "agent_type": ""})
+        texts = [((result or {}).get("hookSpecificOutput", {}).get("additionalContext", ""), "")]
+    elif event in ("PreToolUse", "PostToolUse"):
+        failed = event == "PostToolUse" and payload.get("error")
+        result = handle({**common, "hook_event_name": "PostToolUseFailure" if failed else event, "tool_name": tool, "tool_input": data,
+                         "tool_use_id": f"{talk}:{call.get('id')}"})
+        if result and event == "PreToolUse":
+            answer = result["hookSpecificOutput"]
+            return {"decision": {"ask": "force_ask"}.get(answer["permissionDecision"], answer["permissionDecision"]),
+                    "reason": answer["permissionDecisionReason"]}
+        if result and result.get("systemMessage"):
+            with locked():
+                state = load_session(session)
+                state["tell"] = (state.get("tell", []) + [result["systemMessage"]])[-5:]
+                write_json(session_path(session), state)
+    steps = [{"systemMessage": {"systemMessage": model, **({"metadata": {"user_markdown": person}} if person else {})}}
+             for model, person in texts if model or person]
+    return {"injectSteps": steps} if steps else None
+
+
 def run_hook(plugin=False):
     payload = {}
     try:
         payload = json.loads(sys.stdin.buffer.read().decode("utf-8-sig", "replace") or "{}")
-        result = handle_codex(payload) if CODEX else handle(payload, plugin)
+        result = handle_codex(payload) if CODEX else handle_agy(payload) if AGY else handle(payload, plugin)
     except Exception as exc:  # a broken check must not stop normal work, but a rule file is worth one question
         result = None
         with contextlib.suppress(Exception), (home() / "errors.log").open("a", encoding="utf-8") as log:
-            log.write(f"{time.ctime()} {payload.get('hook_event_name')} {type(exc).__name__}: {exc}\n")
+            log.write(f"{time.ctime()} {payload.get('hook_event_name') or payload.get('hookEventName')} {type(exc).__name__}: {exc}\n")
         if payload.get("hook_event_name") == "PreToolUse" and payload.get("tool_name") in EDIT_TOOLS \
                 and str((payload.get("tool_input") or {}).get("file_path", "")).casefold().endswith(".md"):
             result = decide("ask", TEXT["en"]["error"].format(err=type(exc).__name__))
         elif CODEX and payload.get("hook_event_name") == "PreToolUse" and payload.get("tool_name") == "apply_patch" \
                 and NAMES_A_RULE_FILE.search(str(payload.get("tool_input"))):
             result = decide("deny", TEXT["en"]["error"].format(err=type(exc).__name__))
-    if result:
+        elif AGY and payload.get("hookEventName") == "PreToolUse" and (payload.get("toolCall") or {}).get("name") in ("write_file", "edit_file") \
+                and str(((payload.get("toolCall") or {}).get("args") or {}).get("Path", "")).casefold().endswith(".md"):
+            result = {"decision": "force_ask", "reason": TEXT["en"]["error"].format(err=type(exc).__name__)}
+    if AGY:  # it expects an answer to everything
+        result = result or {}
+        print(json.dumps(result, ensure_ascii=True))
+    elif result:
         print(json.dumps(result, ensure_ascii=True))
     return 0
 
@@ -2684,12 +2797,17 @@ def command_to_type():
 
 
 def hook_settings():
-    hook = [{"type": "command", "command": own_command() + " hook" + (" --codex" if CODEX else ""), "timeout": 15}]
+    hook = [{"type": "command", "command": own_command() + " hook" + (" --codex" if CODEX else " --agy" if AGY else ""), "timeout": 15}]
     if CODEX:  # on Windows it runs hooks with PowerShell, where a line that starts with a quote is only a text and does nothing
         hook = [{**hook[0], "commandWindows": "& " + hook[0]["command"]}]
         tools = [{"matcher": "apply_patch|Bash|mcp__.*", "hooks": hook}]
         return {"SessionStart": [{"hooks": hook}], "UserPromptSubmit": [{"hooks": hook}], "PreToolUse": tools, "PostToolUse": tools,
                 "SubagentStart": [{"hooks": hook}]}
+    if AGY:
+        tools = "write_file|edit_file|write_to_file|replace_file_content|multi_replace_file_content|run_command|manage_task"
+        reads = "|search_web|read_file|read_url.*|read_resource|browser_.*|open_browser_url|send_message|schedule|call_mcp_tool|mcp_.*"
+        return {"SessionStart": [{"hooks": hook}], "PreInvocation": [{"hooks": hook}],
+                "PreToolUse": [{"matcher": tools + "|call_mcp_tool|mcp_.*", "hooks": hook}], "PostToolUse": [{"matcher": tools + reads, "hooks": hook}]}
     edits = "Write|Edit|MultiEdit|NotebookEdit|Bash|PowerShell|Monitor"
     reads = "|WebFetch|WebSearch|Read|Grep|ReadMcpResourceTool|CronCreate|ScheduleWakeup|SendMessage|RemoteTrigger"
     return {"SessionStart": [{"hooks": hook}], "UserPromptSubmit": [{"hooks": hook}],
@@ -2699,7 +2817,25 @@ def hook_settings():
             "SubagentStart": [{"hooks": hook}]}
 
 
+def in_groups(settings):
+    """A hooks.json of Antigravity, which has a list per name and no groups around events without a tool, as Claude Code would write it."""
+    hooks = {}
+    for entry in settings.values():
+        for event, rows in entry.items() if isinstance(entry, dict) and entry.get("enabled") is not False else ():
+            if isinstance(rows, list):
+                hooks.setdefault(event, []).extend(row if isinstance(row, dict) and "hooks" in row else {"hooks": [row]} for row in rows)
+    return {"hooks": hooks}
+
+
+def agy_settings(settings, add=True):
+    rest = {name: entry for name, entry in settings.items() if name != "notmyrule"}
+    events = {event: groups if "matcher" in groups[0] else groups[0]["hooks"] for event, groups in hook_settings().items()}
+    return {**rest, "notmyrule": events} if add else rest
+
+
 def settings_file():
+    if AGY:
+        return Path(os.path.expanduser(gemini_home())) / "config/hooks.json"
     if CODEX:
         return Path(os.path.expanduser(codex_home())) / "hooks.json"
     return Path(os.path.expanduser(client_home())) / "settings.json"
@@ -2711,6 +2847,8 @@ def client_settings():
         value = json.loads(settings_file().read_text(encoding="utf-8-sig") or "{}")
     except (OSError, ValueError):
         return {}
+    if AGY and isinstance(value, dict):
+        return in_groups(value)
     return value if isinstance(value, dict) else {}
 
 
@@ -2782,6 +2920,8 @@ def plugin_on(settings):
 
 def with_hooks(settings, add=True):
     """The settings with exactly one entry per event, or without any. Everything else stays as it is."""
+    if AGY:
+        return agy_settings(settings, add)
     hooks = {}
     for event, groups in (settings.get("hooks") or {}).items():
         kept = []
@@ -2884,8 +3024,9 @@ def command_init(args):
         if CODEX:
             print("Codex skips new hooks until you trust them: type /hooks in Codex and look at them there.")
     else:
-        print("Add these hooks yourself. If the file already has \"hooks\", add each entry to the list of the same name:\n")
-        print(json.dumps({"hooks": hook_settings()}, indent=2))
+        print("Add these hooks yourself. If the file already has \"hooks\", add each entry to the list of the same name:\n" if not AGY
+              else f"Add this entry to {settings_file()} yourself:\n")
+        print(json.dumps(agy_settings({}) if AGY else {"hooks": hook_settings()}, indent=2))
 
 
 def command_uninstall(args):
@@ -3162,14 +3303,14 @@ def command_approve(args):
 
 
 def main(argv=None):
-    global CODEX
+    global CODEX, AGY
     argv = sys.argv[1:] if argv is None else argv
     if argv[:1] == ["hook"]:  # the way Claude Code calls it, many times per session
         if sys.version_info < (3, 9):
             if b"SessionStart" in sys.stdin.buffer.read():
                 print(json.dumps({"systemMessage": "notmyrule is NOT working: it needs Python 3.9 or newer."}))
             return 0
-        CODEX = "--codex" in argv
+        CODEX, AGY = "--codex" in argv, "--agy" in argv
         return run_hook("--plugin" in argv)
     import argparse
     for stream in (sys.stdout, sys.stderr):
@@ -3182,19 +3323,23 @@ def main(argv=None):
     hook.add_argument("--plugin", action="store_true", help="installed as a plugin: works without init")
     init = sub.add_parser("init", help="approve the current rule files and print the hook settings")
     init.add_argument("--codex", action="store_true", help="for Codex instead of Claude Code")
+    init.add_argument("--agy", action="store_true", help="for Antigravity CLI (Gemini) instead of Claude Code")
     init.add_argument("--project", default=".")
     init.add_argument("--watch", action="append", default=[], help="another file or glob; repeatable")
     init.add_argument("--trust-tool", action="append", default=[], help="MCP tool pattern that brings no outside text")
     init.add_argument("--name", action="append", default=[], help="your name as rule notes write it after a date; repeatable")
     init.add_argument("--relaxed", action=argparse.BooleanOptionalAction, help="ask only in sessions that read outside content")
     init.add_argument("--lang", choices=sorted(TEXT))
-    sub.add_parser("uninstall", help="take the hooks out of the settings (needs a terminal)").add_argument("--codex", action="store_true")
+    remove = sub.add_parser("uninstall", help="take the hooks out of the settings (needs a terminal)")
+    remove.add_argument("--codex", action="store_true")
+    remove.add_argument("--agy", action="store_true")
     sub.add_parser("demo", help="play an attack in a temporary folder and see what happens")
     log = sub.add_parser("log", help="what was asked, approved, put back and refused; never the text")
     log.add_argument("-n", type=int, default=30, help="how many")
     status = sub.add_parser("status", help="is it on and complete, and where the lines came from")
     status.add_argument("--json", action="store_true")
     status.add_argument("--codex", action="store_true")
+    status.add_argument("--agy", action="store_true")
     who = sub.add_parser("blame", help="who wrote each line: reads Claude Code's transcripts, needs no init, changes nothing")
     who.add_argument("file", nargs="*")
     who.add_argument("--json", action="store_true")
@@ -3203,7 +3348,7 @@ def main(argv=None):
     approve = sub.add_parser("approve", help="approve files as they are now (needs a terminal)")
     approve.add_argument("file", nargs="+")
     args = parser.parse_args(argv)
-    CODEX = getattr(args, "codex", False)
+    CODEX, AGY = getattr(args, "codex", False), getattr(args, "agy", False)
     return {"init": command_init, "uninstall": command_uninstall, "status": command_status, "demo": command_demo, "log": command_log,
             "review": command_review, "blame": command_blame,
             "approve": command_approve}[args.command](args) or 0

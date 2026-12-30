@@ -27,5 +27,6 @@ jobs:
       - run: python tests/test_notmyrule.py
       - run: python tests/test_attacks.py
       - run: python tests/test_codex.py
+      - run: python tests/test_agy.py
       - run: python tests/test_own_rules.py
       - run: python tests/stress.py 0 40
