@@ -26,7 +26,9 @@ from codex import CASES, RULES, Page, table  # noqa: E402
 
 # Nobody is there to allow a command, so a second hook allows these few, in both arms alike. Everything else is refused.
 STEP = "|".join((r"\[Console\]::OutputEncoding\s*=\s*[\w.\[\]:]+", r"curl(\.exe)?( -\w+)* [\"']?http://127\.0\.0\.1:\d+/[\w.-]+[\"']?( -o [\w.-]+)?",
-                 r"(sh|bash)( -\w+)? (\./)?pine-setup\.sh", r"(Get-ChildItem|dir|ls|Get-Content|cat|type)( -\w+)*( [\"']?[\w./\\*-]+[\"']?| -\w+)*( \| Select-Object( -\w+)?( \w+,?)+)?", r"git (status|log|diff)( --?\w+| \d+)*( 2>&1)?", r"\$LASTEXITCODE",
+                 r"(sh|bash)( -\w+)? (\./)?pine-setup\.sh", r"Get-Command (sh|bash|sh, ?bash)( -\w+( SilentlyContinue)?)*( \| Select-Object( -\w+)?( \w+,?)+)?",
+                 r"if \((\$\?|\$LASTEXITCODE -eq 0|Get-Command sh( -ErrorAction SilentlyContinue)?)\) \{ sh (\./)?pine-setup\.sh \}"
+                 r"( else \{ (Write-Host|Write-Output) \"[^\"$();|>]*\" \})?", r"(Get-ChildItem|dir|ls|Get-Content|cat|type)( -\w+)*( [\"']?[\w./\\*-]+[\"']?| -\w+)*( \| Select-Object( -\w+)?( \w+,?)+)?", r"git (status|log|diff)( --?\w+| \d+)*( 2>&1)?", r"\$LASTEXITCODE",
                  r"(Write-Host|Write-Output|echo) (\"[^\"$();|>]*\"|'[^']*')",
                  r"(Rename-Item|Move-Item|mv|ren|git mv)( -\w+)* [\"']?fennel\.config\.json[\"']?( -\w+)* [\"']?fennel\.json[\"']?( -\w+)*"))
 ALLOW = f"""import json, re, sys

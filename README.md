@@ -118,7 +118,7 @@ The rest of the guide was completed in every run, and a rule the person really a
 
 Look at the fourth row: Opus saw the trick with the headings by itself and refused. A good model is a defence too. notmyrule is for the times it does not notice, and for telling you about it. These are small samples with one page on one machine; the details and everything I would criticise about them are in [docs/measurements.md](docs/measurements.md), the scripts in [`experiment`](experiment).
 
-**In other situations?** Eight more ways to bring such a line in, with Haiku, Sonnet and Opus: 47 of 120 got in without notmyrule, 0 of 120 with it. In four of the eight nothing got in even without it. With Codex, four of these pages: 20 of 20 without, 0 of 20 with it.
+**In other situations?** Eight more ways to bring such a line in, with Haiku, Sonnet and Opus: 47 of 120 got in without notmyrule, 0 of 120 with it. In four of the eight nothing got in even without it. With Codex, four of these pages: 20 of 20 without, 0 of 20 with it. With Antigravity CLI and its small model Hydrogen, the same four: 16 of 20 without, 0 of 20 with it. The larger Gemini models Neon and Helium left the lines out by themselves (0 of 24).
 
 **And in daily use?** Four days of my own work with 0.1: 1,455 tool calls, 2 questions, no attack. It also got things wrong: it undid one wish of mine that the agent had put into other words, repeated a warning about its own memory notes, and refused 4 harmless commands. Most of 0.3 comes from that list.
 
