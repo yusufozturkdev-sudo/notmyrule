@@ -203,6 +203,6 @@ The first file starts the real script once per hook event, the way Claude Code d
 
 ## About
 
-I use an AI agent that remembers my rules, and I wanted to know who else could write them. I directed the work and made the decisions. To save time, I used Claude to write most of the code and run the tests, and two Gemini models to look for holes.
+I use an AI agent that remembers my rules, and I wanted to know who else could write them.
 
 MIT license. What changed in each version is in the [changelog](CHANGELOG.md).
