@@ -41,6 +41,15 @@ It is a seat belt, not a wall. This is the complete list I know of.
 - **Subagents see what you typed.** If you typed something private in the session, the subagent's context now holds it too. Claude Code does something similar by itself in interactive sessions.
 - **Long sessions are shortened** to your first message and the newest ones, about 4,500 characters. A wish in the middle can be missing. The note then says that the list is not complete.
 
+## With Codex
+
+- **There is no question, only a no.** If the agent puts your wish into its own words, the edit is stopped. Type the line as you want it.
+- **What you paste may count as typed.** I found nothing in the documentation of Codex that marks a pasted text for hooks.
+- **Hooks run only after you trusted them** with `/hooks`, and again after they changed. Until then nothing is checked. `status --codex` shows when they were last at work.
+- **Every shell command is checked**, because a web search of Codex stays invisible. So the extra time comes with each command, and a line that the agent puts into a rule file with a command is put back in every session.
+- In `~/.codex/config.toml` only a change to the lines about hooks is put back. If a command loosens the sandbox or the approvals there, notmyrule does not notice.
+- Tried with real runs on Windows only.
+
 ## What stays on your disk
 
 Nothing leaves your computer. In `~/.notmyrule` there are:

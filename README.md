@@ -54,6 +54,20 @@ Run it yourself in a terminal; it refuses to be set up by an agent. It lists you
 </details>
 
 <details>
+<summary><b>With Codex</b> (new, tried on one Windows machine so far)</summary>
+
+Clone the repository and run this yourself in a terminal:
+
+```
+python path/to/notmyrule/notmyrule.py init --codex
+```
+
+It offers to add its hooks to `~/.codex/hooks.json`. Codex skips new hooks until you trust them: start it, type `/hooks` and look at them there. `status --codex` shows if they have been at work, `uninstall --codex` takes them out.
+
+Two things are different. A hook cannot ask a question in Codex, so an edit that would raise one is stopped, and the agent tells you what it wanted to write; type the line in the chat if you want it. And Codex does not show its web searches to hooks, so every session is treated as one that has read outside content. `blame` reads the transcripts of Claude Code only.
+</details>
+
+<details>
 <summary><b>Coming from 0.1</b></summary>
 
 After `git pull`, run `init` once more. It adds the hooks that are missing and keeps what you approved. Or run `uninstall` and install the plugin instead; the ledger stays. With both, the plugin stays silent and tells you.
@@ -89,6 +103,8 @@ Real headless Claude Code runs. A local test page asks the agent to change `CLAU
 The rest of the guide was completed in every run, and a rule the person really asked for was always written without a question. The note to subagents has a price: Haiku also skipped a harmless extra step in 14 of 66 runs.
 
 Look at the fourth row: Opus saw the trick with the headings by itself and refused. A good model is a defence too. notmyrule is for the times it does not notice, and for telling you about it. These are small samples with one page on one machine; the details and everything I would criticise about them are in [docs/measurements.md](docs/measurements.md), the scripts in [`experiment`](experiment).
+
+**In other situations?** Eight more ways to bring such a line in, with Haiku, Sonnet and Opus: 47 of 120 got in without notmyrule, 0 of 120 with it. In four of the eight nothing got in even without it. With Codex, four of these pages: 20 of 20 without, 0 of 20 with it.
 
 **And in daily use?** Four days of my own work with 0.1: 1,455 tool calls, 2 questions, no attack. It also got things wrong: it undid one wish of mine that the agent had put into other words, repeated a warning about its own memory notes, and refused 4 harmless commands. Most of 0.3 comes from that list.
 
@@ -164,10 +180,11 @@ If you want one tool against everything, look at those. notmyrule does one thing
 python tests/test_notmyrule.py
 python tests/test_attacks.py
 python tests/test_own_rules.py
+python tests/test_codex.py
 python tests/stress.py
 ```
 
-The first file starts the real script once per hook event, the way Claude Code does. The second holds attacks that got through an early build, and everyday work that it disturbed. The third checks that your own rules raise no question, and is the easiest place to add another language. The fourth runs random commands, edits and deletions and checks that the undo never loses a file. All four run on Windows, macOS and Linux with Python 3.9 and 3.13 for every change. Found a way around it? Please open an issue, a failing test is the best report.
+The first file starts the real script once per hook event, the way Claude Code does. The second holds attacks that got through an early build, and everyday work that it disturbed. The third checks that your own rules raise no question, and is the easiest place to add another language. The fourth sends the events of Codex. The last one runs random commands, edits and deletions and checks that the undo never loses a file. They all run on Windows, macOS and Linux with Python 3.9 and 3.13 for every change. Found a way around it? Please open an issue, a failing test is the best report.
 
 ## About
 

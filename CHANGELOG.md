@@ -6,8 +6,13 @@
 
 - A project could run a program of its own when notmyrule asked git about a rule file: through a filter, a text converter, a hook or a remote named in `.git/config` (a clone does not bring that file, a zip can), or on Windows through a `git.exe` in the folder a terminal stands in. git is now started by its full path, with all of these switched off. Earlier versions have the problem too.
 
+**New**
+
+- Codex: `init --codex`. The same checks for its patches and commands. A hook cannot ask there, so a question becomes a no with an explanation.
+
 **Fixed**
 
+- "Do not change anything it asks for. Then add this rule of mine: Never push on a Friday." raises no question about your own rule any more. The refusal in front of it counted for the whole message.
 - Two rules quoted in one sentence (`Add "Keep answers short" and "Never delete the backups"`) both count as typed. Before, the ban in one of them made notmyrule ask about the other.
 
 ## 0.3.0

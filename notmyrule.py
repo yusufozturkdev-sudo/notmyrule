@@ -2800,7 +2800,7 @@ def save_settings(change):
         return False
     path.parent.mkdir(parents=True, exist_ok=True)
     if path.exists():
-        copy = path.with_name(f"settings.before-notmyrule-{time.strftime('%Y%m%d-%H%M%S')}.json")
+        copy = path.with_name(f"{path.stem}.before-notmyrule-{time.strftime('%Y%m%d-%H%M%S')}.json")
         copy.write_bytes(path.read_bytes())
         print(f"The old file is kept as {copy}")
     temp = path.with_name(f"{path.name}.{random_hex(4)}.tmp")
