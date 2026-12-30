@@ -48,6 +48,7 @@ It is a seat belt, not a wall. This is the complete list I know of.
 - **Hooks run only after you trusted them** with `/hooks`, and again after they changed. Until then nothing is checked. `status --codex` shows when they were last at work.
 - **Every shell command is checked**, because a web search of Codex stays invisible. So the extra time comes with each command, and a line that the agent puts into a rule file with a command is put back in every session.
 - In `~/.codex/config.toml` only a change to the lines about hooks is put back. If a command loosens the sandbox or the approvals there, notmyrule does not notice.
+- **A shell that stays open** gets more input without a new check. A line written that way is reported at the next tool call and at the next start, not put back.
 - Tried with real runs on Windows only.
 
 ## What stays on your disk

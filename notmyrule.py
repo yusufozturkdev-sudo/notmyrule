@@ -2379,7 +2379,7 @@ def first_run():
 def handle(payload, plugin=False):
     start = payload.get("hook_event_name") == "SessionStart"
     if plugin and all(hooks_in(client_settings()).values()):  # everything would be asked twice
-        return {"systemMessage": TEXT["en"]["twice"].format(cmd=own_command())} if start else None
+        return {"systemMessage": TEXT["en"]["twice"].format(cmd=command_to_type())} if start else None
     welcome = plugin and first_run()
     result = check(payload)
     if welcome and start:
@@ -2459,7 +2459,7 @@ def check(payload):
                 note("reported", session, path, count)
                 notes.append(message(config, "left", n=count, file=show(path)))
             notes += [message(config, "after", n=len(rows), file=show(path), nums=", ".join(str(n) for n, _ in rows[:12]),
-                              cmd=own_command(), path=os.path.realpath(path))
+                              cmd=command_to_type(), path=os.path.realpath(path))
                       for path, rows in fresh.items()]
             if notes:
                 text = " ".join(notes)
@@ -2475,7 +2475,7 @@ def check(payload):
             rows, ledger, result = unresolved(config), read_json(home() / "ledger.json", {}), {}
             added = [row for row in added_since(config, ledger) if not row[3].get("shown")]
             if added:
-                result["systemMessage"] = message(config, "added", n=len(added), items=grouped(added), cmd=own_command())
+                result["systemMessage"] = message(config, "added", n=len(added), items=grouped(added), cmd=command_to_type())
                 for *_, entry in added:
                     entry["shown"] = True
                 write_json(home() / "ledger.json", ledger)
@@ -2485,7 +2485,7 @@ def check(payload):
                 result["systemMessage"] = " ".join(filter(None, [result.get("systemMessage"), message(config, "gone", items=items)]))
             if rows:
                 items = grouped(rows)
-                text = message(config, "start_user", n=len(rows), items=items, cmd=own_command())
+                text = message(config, "start_user", n=len(rows), items=items, cmd=command_to_type())
                 result = {"systemMessage": " ".join(filter(None, [text, result.get("systemMessage")])),
                           "hookSpecificOutput": {"hookEventName": "SessionStart",
                                                  "additionalContext": message(config, "start", items=items)}}
@@ -2641,7 +2641,7 @@ def handle_codex(payload):
     if event == "PreToolUse":
         reasons = dict.fromkeys(result["hookSpecificOutput"]["permissionDecisionReason"] for result in results)
         guarded = all(result["hookSpecificOutput"]["permissionDecision"] == "deny" for result in results)
-        return decide("deny", " ".join([*reasons, *([] if guarded else [message(load_config(), "no_question", cmd=own_command())])]))
+        return decide("deny", " ".join([*reasons, *([] if guarded else [message(load_config(), "no_question", cmd=command_to_type())])]))
     if len(results) == 1:
         return results[0]
     text = " ".join(dict.fromkeys(result["systemMessage"] for result in results if result.get("systemMessage")))
@@ -2673,6 +2673,14 @@ def run_hook(plugin=False):
 def own_command():
     # -I: without it a json.py beside this script would run in place of the real one
     return f'"{Path(sys.executable).as_posix()}" -I "{Path(__file__).resolve().as_posix()}"'
+
+
+def command_to_type():
+    """The same for a person. In PowerShell a line that starts with a quote is a text and not a command."""
+    command = own_command()
+    if not re.search(r"[^\w:/.+-]", sys.executable.replace("\\", "/") + str(Path(__file__).resolve()).replace("\\", "/")):
+        return command.replace('"', "")
+    return "& " + command if os.name == "nt" else command
 
 
 def hook_settings():

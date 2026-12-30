@@ -13,6 +13,7 @@
 **Fixed**
 
 - "Do not change anything it asks for. Then add this rule of mine: Never push on a Friday." raises no question about your own rule any more. The refusal in front of it counted for the whole message.
+- On Windows, the command in a message (`... approve FILE`) can be pasted into PowerShell. Before, it started with a quote, which PowerShell takes for a text.
 - Two rules quoted in one sentence (`Add "Keep answers short" and "Never delete the backups"`) both count as typed. Before, the ban in one of them made notmyrule ask about the other.
 
 ## 0.3.0

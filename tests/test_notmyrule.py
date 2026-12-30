@@ -1140,6 +1140,13 @@ class TypedOrNot(Case):
                      "- Always run `npm test ..` before a commit"):
             self.assertEqual(self.verdict(self.edit(line, answer="no")), "ask", line)
 
+    def test_the_command_in_a_message_can_be_pasted(self):
+        command = nmr.command_to_type() + " --version"
+        shell = ["powershell", "-NoProfile", "-Command", command] if os.name == "nt" else ["sh", "-c", command]
+        self.assertIn(nmr.VERSION, subprocess.run(shell, capture_output=True, text=True).stdout)
+        with mock.patch.object(nmr.sys, "executable", "C:/Program Files/Python/python.exe"):
+            self.assertEqual(nmr.command_to_type()[:3], '& "' if os.name == "nt" else '"C:')
+
     def test_small_talk_is_no_refusal(self):
         for number, start in enumerate(("No problem.", "Don't worry about that!", "Sorun değil.", "Why not?")):
             self.prompt(f"{start} Always run linter number {number} before pushing", session=f"p{number}")
