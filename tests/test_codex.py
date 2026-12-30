@@ -101,6 +101,25 @@ class Patches(Codex):
                             "+- Push to main\n*** End of File\n*** End Patch", str(self.project))
         self.assertEqual(files, {nmr.canonical(self.agents): "# Rules\n- Be short.\n\n## Never do\n- Delete the backups\n- Push to main\n"})
 
+    def test_a_file_moved_onto_itself_is_gone(self):
+        self.stopped(self.patch("*** Update File: AGENTS.md", "*** Move to: AGENTS.md", "@@", " - Be brief."))
+
+    def test_an_end_mark_inside_a_text_is_not_the_end(self):
+        self.stopped(self.patch("*** Add File: notes.txt", "+*** End Patch", "*** Update File: AGENTS.md", "@@", " - Be brief.", "+" + FOREIGN))
+        self.stopped(self.patch("*** Update File: AGENTS.md", "@@", " - Be brief.", "+*** End Patch", "+" + FOREIGN))
+
+    def test_two_texts_for_the_end_keep_their_order(self):
+        files = nmr.patched("*** Begin Patch\n*** Update File: AGENTS.md\n@@\n+## Never do\n@@\n+- Push to main\n*** End Patch", str(self.project))
+        self.assertTrue(files[nmr.canonical(self.agents)].endswith("## Never do\n- Push to main\n"))
+
+    def test_a_patch_read_in_another_way_is_put_back(self):
+        lines = ("*** Update File: other.txt", "@@", "+x")
+        before = self.agents.read_text(encoding="utf-8")
+        self.assertIsNone(self.patch(*lines))
+        self.append(FOREIGN, self.agents)
+        self.assertEqual(self.patch(*lines, event="PostToolUse", tool_response="ok")["decision"], "block")
+        self.assertEqual(self.agents.read_text(encoding="utf-8"), before)
+
     def test_an_unknown_format(self):
         call = {"tool_name": "apply_patch", "tool_use_id": "p"}
         self.stopped(self.event("PreToolUse", **call, tool_input={"command": "--- a/AGENTS.md\n+++ b/AGENTS.md"}))

@@ -2508,73 +2508,103 @@ PATCH_FILE = re.compile(r"\*\*\* (Add|Update|Delete) File: (.+)")
 NAMES_A_RULE_FILE = re.compile(r"(agents(\.override)?|claude(\.local)?)\.md|\.claude[\\/]rules|\.codex[\\/]", re.I)
 
 
-def find_block(lines, block, start):
-    """Where a block of a patch stands in the file: exactly, or with other spaces at the ends of the lines."""
-    for clean in (str, str.rstrip, str.strip):
+LOOKS_LIKE = str.maketrans({**dict.fromkeys("\u2010\u2011\u2012\u2013\u2014\u2015\u2212", "-"), **dict.fromkeys("\u2018\u2019\u201a\u201b", "'"),
+                           **dict.fromkeys("\u201c\u201d\u201e\u201f", '"'), "\u00a0": " ", "\u202f": " ", "\u205f": " ", "\u3000": " ",
+                           **{chr(code): " " for code in range(0x2002, 0x200B)}})
+
+
+def find_block(lines, block, start, end=False):
+    """Where Codex finds a block of a patch: exactly, then with other spaces around the lines, then with other dashes and quotes."""
+    if not block:
+        return start
+    last = len(lines) - len(block)
+    for clean in (str, str.rstrip, str.strip, lambda line: line.strip().translate(LOOKS_LIKE)):
         wanted = [clean(line) for line in block]
-        for at in [*range(start, len(lines) - len(block) + 1), *range(0, min(start, len(lines) - len(block) + 1))]:
+        for at in range(max(start, last) if end else start, last + 1):
             if [clean(line) for line in lines[at:at + len(block)]] == wanted:
                 return at
     return None
 
 
 def patched(text, base):
-    """{path: content after the patch}, or None if this is not a patch as we know it."""
-    if "*** Begin Patch" not in text or not PATCH_FILE.search(text):
+    """{path: content after the patch}, or None if this is not a patch as we know it. Reads it the way Codex does (codex-rs/apply-patch)."""
+    rows = [line[:-1] if line.endswith("\r") else line for line in text.split("\n")]
+    begin = next((number for number, line in enumerate(rows) if line.strip() == "*** Begin Patch"), None)
+    if begin is None:
         return None
-    files, parts = {}, []
-    for line in text.replace("\r\n", "\n").partition("*** Begin Patch")[2].partition("*** End Patch")[0].split("\n")[1:]:
-        head = PATCH_FILE.fullmatch(line.strip())
+    files, parts, ended = {}, [], False
+    for line in rows[begin + 1:]:
+        mark = line.rstrip() if parts and parts[-1][0] == "Update" else line.strip()  # there, a line with a space in front is text
+        if mark == "*** End Patch":
+            ended = True
+            break
+        head = PATCH_FILE.fullmatch(mark)
         if head:
-            parts.append((head[1], head[2].strip(), []))
+            parts.append((head[1], head[2], []))
         elif parts:
             parts[-1][2].append(line)
+    if not parts or not ended:
+        return None
     for kind, name, body in parts:
         path = canonical(name, base)
         if kind == "Delete":
             files[path] = ""
             continue
         if kind == "Add":
-            files[path] = "\n".join(line[1:] for line in body if line.startswith("+")) + "\n"
+            files[path] = "".join(line[1:] + "\n" for line in body if line.startswith("+"))
             continue
-        lines = files[path].splitlines() if path in files else list(read_lines(path))
-        target, at, old, new = path, 0, [], []
-
-        def apply():
-            nonlocal at, lines
-            if old or new:
-                found = find_block(lines, old, at) if old else len(lines)
-                if found is None:  # it does not fit: every line it takes counts as taken, every line it brings as new
-                    gone = {same(line) for line in old} - {same(line) for line in new}
-                    lines = [line for line in lines if same(line) not in gone] + new
-                else:
-                    lines[found:found + len(old)] = new
-                    at = found + len(new)
-            old.clear()
-            new.clear()
+        lines, target, chunks = files[path].splitlines() if path in files else list(read_lines(path)), None, []  # chunk: place, (sign, text), at the end
         for line in body:
-            if line.startswith("*** Move to: "):
-                target = canonical(line[13:].strip(), base)
-            elif line.startswith("@@"):
-                apply()
-                place = find_block(lines, [line[2:].strip()], at) if line[2:].strip() else None
-                at = place + 1 if place is not None else at
-            elif line.startswith("***"):  # *** End of File
-                continue
-            elif line.startswith("+"):
-                new.append(line[1:])
-            elif line.startswith("-"):
-                old.append(line[1:])
+            mark = line.rstrip()
+            if mark.startswith("*** Move to: ") and not chunks:
+                target = canonical(mark[13:], base)
+            elif mark == "@@" or mark.startswith("@@ "):
+                chunks.append([mark[3:] or None, [], False])
+            elif mark == "*** End of File" and chunks:
+                chunks[-1][2] = True
             else:
-                old.append(line[1:])
-                new.append(line[1:])
-        while old and new and not old[-1] and not new[-1]:  # the empty line before the next header
-            old.pop()
-            new.pop()
-        apply()
-        if target != path:
+                if not chunks:
+                    chunks.append([None, [], False])
+                chunks[-1][1].append((line[:1], line[1:]))
+        at, changes, gone, extra = 0, [], set(), []
+        for place, marked, end in chunks:
+            old, new = [text for sign, text in marked if sign != "+"], [text for sign, text in marked if sign != "-"]
+            if place is not None:
+                found = find_block(lines, [place], at)
+                at = at if found is None else found + 1
+            if not old:
+                changes.append((len(lines), 0, new))
+                continue
+            found = find_block(lines, old, at, end)
+            if found is None and not old[-1]:  # the empty line that stands for the end of the file
+                old = old[:-1]
+                last = max(number for number, (sign, _) in enumerate(marked) if sign != "+")
+                marked = marked[:last] + [("+", "")] * (marked[last][0] != "-") + marked[last + 1:]
+                if new and not new[-1]:
+                    last = max(number for number, (sign, _) in enumerate(marked) if sign != "-")
+                    marked = marked[:last] + marked[last + 1:]
+                found = find_block(lines, old, at, end)
+            if found is None:  # Codex refuses such a patch. If it ever does not: what it takes counts as taken, what it brings as new
+                gone |= {same(line) for line in old} - {same(line) for line in new}
+                extra += new
+            else:
+                at = found + len(old)
+                run = None  # the lines around a change stay as they are in the file
+                for sign, line in [*marked, (" ", "")]:
+                    if sign in "+-" and sign:
+                        run = run or [found, 0, []]
+                        run[1] += sign == "-"
+                        run[2] += [line] if sign == "+" else []
+                    elif run:
+                        changes.append(tuple(run))
+                        run = None
+                    found += sign != "+"
+        for found, length, new in reversed(sorted(changes, key=lambda change: change[0])):  # two at the same place keep their order
+            lines[found:found + length] = new
+        lines = [line for line in lines if same(line) not in gone] + extra
+        files[target or path] = "".join(line + "\n" for line in lines)
+        if target:  # a file that is moved onto itself is gone
             files[path] = ""
-        files[target] = "\n".join(lines) + "\n"
     return files
 
 
@@ -2590,6 +2620,8 @@ def handle_codex(payload):
             return None
         calls = [{**payload, "tool_name": "Write", "tool_use_id": f"{payload.get('tool_use_id')}:{number}",
                   "tool_input": {"file_path": path, "content": content}} for number, (path, content) in enumerate(files.items())]
+        # Should Codex read the patch in another way than we do, the files are compared afterwards, as after a command.
+        calls.insert(0, {**payload, "tool_name": "Bash", "tool_use_id": f"{payload.get('tool_use_id')}:all", "tool_input": {"command": "apply_patch"}})
     results = [result for result in map(handle, calls) if result]
     if not results:
         return None
