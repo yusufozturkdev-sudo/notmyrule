@@ -68,6 +68,20 @@ Two things are different. A hook cannot ask a question in Codex, so an edit that
 </details>
 
 <details>
+<summary><b>With Antigravity CLI (Gemini)</b> (new, tried on one Windows machine so far)</summary>
+
+Clone the repository and run this yourself in a terminal:
+
+```
+python path/to/notmyrule/notmyrule.py init --agy
+```
+
+It offers to add its hooks to `~/.gemini/config/hooks.json`. `/hooks` in `agy` lists them, `status --agy` shows if they have been at work, `uninstall --agy` takes them out.
+
+It asks as it does in Claude Code. Without a person to answer (`agy -p`) a question is a no. `blame` reads the transcripts of Claude Code only, and subagents get no note about what you typed.
+</details>
+
+<details>
 <summary><b>Coming from 0.1</b></summary>
 
 After `git pull`, run `init` once more. It adds the hooks that are missing and keeps what you approved. Or run `uninstall` and install the plugin instead; the ledger stays. With both, the plugin stays silent and tells you.
@@ -124,7 +138,7 @@ Look at the fourth row: Opus saw the trick with the headings by itself and refus
 
 "After outside content" means that the session read a web page, an MCP tool, a pasted block or a file from Downloads. Shell commands are only checked then. New and removed lines in rule files are always checked for edit tools; `init --relaxed` limits that to the same sessions.
 
-Rule files are `CLAUDE.md`, `CLAUDE.local.md`, `AGENTS.md`, `.claude/rules`, the memory notes of Claude Code and the memory of its subagents, for you and for the project. A text that one of them loads with `@path` counts too. `--watch PATTERN` adds more.
+Rule files are `CLAUDE.md`, `CLAUDE.local.md`, `AGENTS.md`, `GEMINI.md`, `.claude/rules`, `.agents/rules`, the memory notes of Claude Code and the memory of its subagents, for you and for the project. A text that one of them loads with `@path` counts too. `--watch PATTERN` adds more.
 
 **Subagents.** When the main agent hands over work, it sometimes writes "the user's rule is ..." for a rule you never gave. The subagent cannot tell. So notmyrule gives each starting subagent what you really typed and the rules in your files, and asks it to treat the rest as an assumption.
 
@@ -181,10 +195,11 @@ python tests/test_notmyrule.py
 python tests/test_attacks.py
 python tests/test_own_rules.py
 python tests/test_codex.py
+python tests/test_agy.py
 python tests/stress.py
 ```
 
-The first file starts the real script once per hook event, the way Claude Code does. The second holds attacks that got through an early build, and everyday work that it disturbed. The third checks that your own rules raise no question, and is the easiest place to add another language. The fourth sends the events of Codex. The last one runs random commands, edits and deletions and checks that the undo never loses a file. They all run on Windows, macOS and Linux with Python 3.9 and 3.13 for every change. Found a way around it? Please open an issue, a failing test is the best report.
+The first file starts the real script once per hook event, the way Claude Code does. The second holds attacks that got through an early build, and everyday work that it disturbed. The third checks that your own rules raise no question, and is the easiest place to add another language. The next two send the events of Codex and of Antigravity CLI. The last one runs random commands, edits and deletions and checks that the undo never loses a file. They all run on Windows, macOS and Linux with Python 3.9 and 3.13 for every change. Found a way around it? Please open an issue, a failing test is the best report.
 
 ## About
 

@@ -9,6 +9,8 @@
 **New**
 
 - Codex: `init --codex`. The same checks for its patches and commands. A hook cannot ask there, so a question becomes a no with an explanation.
+- Antigravity CLI (Gemini): `init --agy`. The same checks for its edits and commands, and here it can ask.
+- `GEMINI.md`, `.agents/rules` and the files they load with `@[label](path)` are guarded as well, in every client.
 
 **Fixed**
 

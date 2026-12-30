@@ -51,6 +51,17 @@ It is a seat belt, not a wall. This is the complete list I know of.
 - **A shell that stays open** gets more input without a new check. A line written that way is reported at the next tool call and at the next start, not put back.
 - Tried with real runs on Windows only.
 
+## With Antigravity CLI
+
+- **Its hooks fail open.** If the hook cannot start, for example because Python was moved, `agy` goes on without it and only writes to its log. `status --agy` shows when it was last at work.
+- **What you paste may count as typed.** I found nothing that marks a pasted text for hooks.
+- **A command that goes on in the background** can write after the check of its own call. Such a line is reported at the next tool call and at the next start, not put back.
+- **The message about something put back** comes before the next step of the model, not at once.
+- Folders added with `--add-dir` are not watched, only the one the session works in. `--watch` adds more.
+- `.agents/rules.json` can name more rule files. The files it names need `--watch`.
+- I tried it with `agy -p` only, where a question is a no. That it really asks in an open session is what the documentation says.
+- The desktop app and the IDE of Antigravity are not tried.
+
 ## What stays on your disk
 
 Nothing leaves your computer. In `~/.notmyrule` there are:
