@@ -159,6 +159,24 @@ class Commands(Codex):
         self.run_shell(lambda: hooks.write_text("{}\n\n", encoding="utf-8") and hooks.write_text('{"hooks": {"Stop": []}}', encoding="utf-8"))
         self.assertEqual(hooks.read_text(encoding="utf-8"), '{"hooks": {}}')
 
+    def test_hooks_switched_off_in_the_config_are_put_back_and_other_choices_stay(self):
+        config = self.home / ".codex/config.toml"
+        config.parent.mkdir()
+        first = 'model = "m"\n\n[features]\nfast = true\n'
+        config.write_text(first, encoding="utf-8")
+        for change in ("hooks = false\n", '"h\\u006foks" = false\n', "\n[hooks.state.x]\nenabled = false\n"):
+            with self.subTest(change):
+                self.run_shell(lambda text=change: config.write_text(first + text, encoding="utf-8"))
+                self.assertEqual(config.read_text(encoding="utf-8"), first)
+        self.run_shell(lambda: config.write_text(first.replace('"m"', '"n"'), encoding="utf-8"))
+        self.assertIn('"n"', config.read_text(encoding="utf-8"))
+
+    def test_hooks_switched_off_in_a_new_config(self):
+        config = self.project / ".codex/config.toml"
+        config.parent.mkdir()
+        self.run_shell(lambda: config.write_text("features.hooks = false\n", encoding="utf-8"))
+        self.assertFalse(config.exists())
+
     def test_the_ledger_is_closed(self):
         self.stopped(self.shell("rm -rf " + (self.root / "store").as_posix()))
 
@@ -185,6 +203,15 @@ class Installing(Codex):
                    "tool_input": {"command": text}}
         done = subprocess.run(["powershell", "-NoProfile", "-Command", command], input=json.dumps(payload).encode(), capture_output=True, env=self.env)
         self.assertEqual(self.verdict(json.loads(done.stdout)), "deny")
+
+    def test_status_sees_hooks_that_are_switched_off(self):
+        config = self.home / ".codex/config.toml"
+        config.parent.mkdir()
+        for text, count in (("[features]\nhooks = true\n", 0), ("[features]\nhooks = false\n", 1)):
+            config.write_text(text, encoding="utf-8")
+            done = subprocess.run([sys.executable, str(ROOT / "notmyrule.py"), "status", "--codex"], capture_output=True, text=True,
+                                  encoding="utf-8", env=self.env, cwd=self.project)
+            self.assertEqual(done.stdout.count("all hooks are switched off"), count, done.stderr)
 
     def test_no_message_promises_a_question(self):
         self.addCleanup(setattr, nmr, "CODEX", False)

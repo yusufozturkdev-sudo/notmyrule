@@ -1781,7 +1781,7 @@ def switch_files(payload):
     """Files that can switch the check off: client settings and this script."""
     if CODEX:
         folders = [Path(os.path.expanduser(codex_home()))] + [Path(root) / ".codex" for root in project_roots(payload)]
-        return [unresolved_path(folder / "hooks.json") for folder in folders] + [canonical(name) for name in own_files()]
+        return [unresolved_path(folder / name) for folder in folders for name in ("hooks.json", "config.toml")] + [canonical(name) for name in own_files()]
     folders = [Path(os.path.expanduser(client_home()))] + [Path(root) / ".claude" for root in project_roots(payload)]
     return [unresolved_path(folder / name) for folder in folders for name in ("settings.json", "settings.local.json")] \
         + [canonical(name) for name in own_files()]
@@ -1888,12 +1888,25 @@ def content(copy):
     return binascii.a2b_base64(copy.get("data", ""))
 
 
+def about_hooks(copy):
+    """The lines of a config.toml that decide about hooks. Codex writes the rest of the file itself, at any time."""
+    table, found = "", []
+    for line in content(copy).decode("utf-8-sig", "replace").splitlines():
+        line = line.strip()
+        table = line if line.startswith("[") else table
+        if not line.startswith("#") and re.search(r"hooks|\\u", table + line, re.I):
+            found.append((table, line))
+    return found
+
+
 def same_switches(old, new):
     """Settings are equal apart from choices the person makes in the client, which writes them at any time."""
     if (old["state"], old.get("sha")) == (new["state"], new.get("sha")):
         return True
     if new["state"] == "unknown":
         return False
+    if old["path"].casefold().endswith(".toml"):
+        return about_hooks(old) == about_hooks(new)
     try:
         before, after = (json.loads(content(copy).decode("utf-8-sig") or "{}") if copy["state"] == "kept" else {} for copy in (old, new))
         same = [{k: v for k, v in value.items() if k not in CLIENT_CHOICES} for value in (before, after)]
@@ -2886,6 +2899,9 @@ def health():
         with contextlib.suppress(OSError, ValueError, AttributeError):
             if read_json(Path(name), {}).get("disableAllHooks") and canonical(name) != canonical(settings_file()):
                 rows.append((False, f"all hooks are switched off in this folder (disableAllHooks in {name})"))
+    for path in (Path(os.path.expanduser(codex_home())) / "config.toml", Path(".codex/config.toml")) if CODEX else ():
+        if any(re.search(r"hooks\W*=\s*false", line) for _, line in about_hooks(snapshot(path))):
+            rows.append((False, f"all hooks are switched off ({path})"))
     if all(there.values()):
         rows.append((True, f"all {len(there)} hooks are in {settings_file()}"))
     elif any(there.values()):
@@ -2902,7 +2918,7 @@ def health():
                  else "asks only in sessions that read outside content"))
     last = max((path.stat().st_mtime for path in (home() / "sessions").glob("*.json")), default=None)
     seen = time.strftime("%Y-%m-%d %H:%M", time.localtime(last)) if last else "never. Start a session"
-    rows.append((last is not None, f"last seen at work: {seen}"))
+    rows.append((last is not None, f"last seen at work: {seen}" + (". Codex runs a hook only after you trusted it with /hooks" if CODEX else "")))
     with contextlib.suppress(OSError):
         errors = (home() / "errors.log").read_text(encoding="utf-8", errors="replace").splitlines()
         if errors:
