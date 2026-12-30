@@ -152,7 +152,20 @@ class Installing(Codex):
         self.assertEqual(set(settings["hooks"]), {"SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse", "SubagentStart"})
         self.assertTrue(all(nmr.hooks_in(settings).values()))
         self.assertEqual(nmr.with_hooks(settings, add=False), {})
+        for groups in settings["hooks"].values():
+            self.assertTrue(groups[0]["hooks"][0]["commandWindows"].startswith('& "'))
         self.assertEqual(nmr.settings_file(), self.home / ".codex/hooks.json")
+
+    @unittest.skipUnless(os.name == "nt", "PowerShell")
+    def test_the_windows_command_runs_in_powershell(self):
+        self.addCleanup(setattr, nmr, "CODEX", False)
+        nmr.CODEX = True
+        command = nmr.hook_settings()["PreToolUse"][0]["hooks"][0]["commandWindows"]
+        text = "*** Begin Patch\n*** Add File: sub/AGENTS.md\n+" + FOREIGN + "\n*** End Patch"
+        payload = {"hook_event_name": "PreToolUse", "session_id": "w", "cwd": str(self.project), "tool_name": "apply_patch", "tool_use_id": "1",
+                   "tool_input": {"command": text}}
+        done = subprocess.run(["powershell", "-NoProfile", "-Command", command], input=json.dumps(payload).encode(), capture_output=True, env=self.env)
+        self.assertEqual(self.verdict(json.loads(done.stdout)), "deny")
 
     def test_no_answer_uses_a_field_codex_refuses(self):
         self.append(FOREIGN, self.agents)

@@ -2608,7 +2608,8 @@ def own_command():
 
 def hook_settings():
     hook = [{"type": "command", "command": own_command() + " hook" + (" --codex" if CODEX else ""), "timeout": 15}]
-    if CODEX:
+    if CODEX:  # on Windows it runs hooks with PowerShell, where a line that starts with a quote is only a text and does nothing
+        hook = [{**hook[0], "commandWindows": "& " + hook[0]["command"]}]
         tools = [{"matcher": "apply_patch|Bash|mcp__.*", "hooks": hook}]
         return {"SessionStart": [{"hooks": hook}], "UserPromptSubmit": [{"hooks": hook}], "PreToolUse": tools, "PostToolUse": tools,
                 "SubagentStart": [{"hooks": hook}]}
@@ -2659,6 +2660,12 @@ def starts_us(command):
     return bool(re.fullmatch(r"python[\d.]*|py", name)) and os.path.basename(script) == "notmyrule.py" and os.path.isfile(script)
 
 
+def started(hook):
+    """The command that runs on this computer."""
+    windows = str(hook.get("commandWindows") or "") if CODEX and os.name == "nt" else ""
+    return windows[1:] if windows.startswith("&") else str(hook.get("command"))
+
+
 def covers(matcher, tool):
     """Whether a hook with this matcher is called for the tool, as Claude Code reads it."""
     if matcher in (None, "", "*"):
@@ -2682,7 +2689,7 @@ def watching(settings):
     hooks = settings.get("hooks") if isinstance(settings.get("hooks"), dict) else {}
     return {(event, tool, json.dumps(hook, sort_keys=True)) for event, tool in needed() for group in hooks.get(event) or []
             if our_hooks([group]) and covers(group.get("matcher"), tool)
-            for hook in group["hooks"] if isinstance(hook, dict) and starts_us(str(hook.get("command")))}
+            for hook in group["hooks"] if isinstance(hook, dict) and starts_us(started(hook))}
 
 
 def hooks_in(settings):
